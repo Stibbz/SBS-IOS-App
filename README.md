@@ -77,7 +77,7 @@ If Stronger By Science ever want this taken down, it comes down without argument
 | Sync server | Working. Push/pull, incremental sync, stale-write rejection, path traversal all tested |
 | Cross-device sync | Working. Verified: data survives wiping a device and comes back from the server |
 | Offline logging | Working. Verified: a session logged with no connectivity queues and pushes on reconnect |
-| Offline caching (service worker) | Written, **unverified** — service workers are blocked in the test browser |
+| Offline caching (service worker) | Working in desktop Chromium. **Not yet tested on the iPhone** |
 | iPhone native app | Not built yet |
 | AirPods Pro 3 heart rate | Not built yet |
 
