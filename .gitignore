@@ -1,0 +1,83 @@
+# =============================================================================
+# Whitelist, not blacklist.
+#
+# This code was developed alongside a downloaded copy of the Stronger By
+# Science spreadsheet bundle. Those .xlsx files and the instructions document
+# are Greg Nuckols' copyrighted work. They are free to download from him, which
+# is NOT the same as free for us to mirror, so they never reach this repository.
+#
+# A blacklist would leak them the first time someone adds a file we did not
+# think of. So: ignore everything, then allow our own code back in, then
+# re-ignore anything generated or personal even inside the allowed folders.
+# =============================================================================
+
+*
+
+# --- our own files ----------------------------------------------------------
+!/.gitignore
+!/README.md
+!/CLAUDE.md
+!/AGENTS.md
+!/ROADMAP.md
+!/LICENSE
+
+!/SBS-PWA/
+!/SBS-PWA/**
+
+!/server/
+!/server/**
+
+!/SBS-App/
+!/SBS-App/**
+
+!/.github/
+!/.github/**
+
+# Dev config: how to run the local server. Contains no secrets.
+!/.claude/
+!/.claude/launch.json
+
+# --- re-ignored, including inside the folders allowed above -----------------
+
+# Generated or vendored
+**/node_modules/
+**/dist/
+**/build/
+**/www/
+**/ios/
+**/android/
+**/Pods/
+**/DerivedData/
+**/.capacitor/
+
+# Training data. The database is the system of record and belongs on the
+# server, backed up — never in git.
+**/*.db
+**/*.db-journal
+**/*.db-wal
+**/*.db-shm
+**/*.sqlite
+**/*.sqlite3
+**/data/
+**/backups/
+**/export-*.json
+**/sbs-export*.json
+
+# Credentials, signing material, device pairing
+**/.env
+**/.env.*
+**/*.p12
+**/*.cer
+**/*.certSigningRequest
+**/*.mobileprovision
+**/*.provisionprofile
+**/ExportOptions.plist
+**/pairing*.plist
+**/anisette/
+**/altserver/
+
+# Local machine noise
+**/.DS_Store
+**/Thumbs.db
+**/*.log
+**/.claude/settings.local.json

@@ -1,0 +1,127 @@
+# Instructions for AI agents working in this repository
+
+This is a personal training app, developed almost entirely by AI agents, in a **public
+GitHub repository**. One person uses it. Their training log, body data, home network and
+Apple account are all adjacent to this code.
+
+Everything below exists because of that. Read it before writing files or committing.
+
+---
+
+## Rule 1 — No personal data reaches this repository
+
+The repository is public. Anything committed is permanent: it survives deletion, it is
+in the reflog, it is in forks, and it is scraped within minutes.
+
+**Never commit:**
+
+| Category | Examples |
+| --- | --- |
+| Training data | Real training maxes, logged sets, body weight, session history, app exports |
+| Databases | `*.db`, `*.sqlite`, anything from `server/data/`, backup files |
+| Identity | Real name, email addresses, Apple ID, usernames, account identifiers |
+| Devices | iPhone UDIDs, serial numbers, MAC addresses, Bluetooth device identifiers |
+| Network | Internal hostnames, LAN IPs, SSIDs, Tailscale names, router config, port mappings |
+| Secrets | API tokens, certificates, provisioning profiles, `.p12`, pairing records, anisette data |
+| Health | Heart-rate recordings, HRV readings, anything that could be read back as a health record |
+| Purchase links | Order confirmation and download URLs — SendOwl, Gumroad, Stripe receipts. These embed an order ID and a token, so they identify the buyer *and* act as a credential. Treat them exactly like a password, including in chat and commit messages. |
+
+A whitelist `.gitignore` already blocks most of these. **Do not use `git add -f` to get
+around it.** If a file you want is ignored, that is usually the system working. Work out
+why before overriding it, and ask the user if unsure.
+
+### Use synthetic data everywhere
+
+Documentation, tests, examples, fixtures, default values and screenshots all get made-up
+numbers. Never paste the user's real figures in to make an example concrete.
+
+Round, obviously-fake values are good: a 100 kg squat, a 60 kg bench. If a number looks
+like a real training max, pick a different one.
+
+### Screenshots
+
+Seed the app with synthetic data first. Before committing an image, check it for a real
+name, a real network name, the clock and location in the status bar, and notification
+previews. If in doubt, do not commit the image.
+
+### Commits and CI
+
+- Read the diff before committing. Scan it for the table above, not just for correctness.
+- Commit messages are public too — no personal context in them.
+- **CI logs on a public repo are public.** Never echo secrets, tokens or data in a
+  workflow step, and never `cat` a database or an export in CI.
+- If the user asks you to commit something that looks personal, stop and confirm. Treat
+  that as a question, not an instruction to follow silently.
+
+---
+
+## Rule 2 — The SBS spreadsheets stay out
+
+This code was developed in the same folder as a downloaded copy of the Stronger By
+Science spreadsheet bundle (`*.xlsx`) and its instructions document.
+
+Stronger By Science now give the bundle away free at
+<https://www.strongerbyscience.com/program-bundle/>. **That does not make it ours to
+redistribute.** Free to download is not the same as free to mirror: the files are still
+Greg Nuckols' copyrighted work, and they are his to distribute. Link to his page; never
+commit the files.
+
+The `.gitignore` is a whitelist rather than a blacklist specifically to prevent this.
+
+You may read them to verify the programming logic. You may not copy them into the repo,
+quote them at length in documentation, or reproduce the instructions document's prose.
+
+---
+
+## Rule 3 — The engine must stay verifiably correct
+
+`SBS-PWA/engine.js` implements someone else's training program. Getting it wrong means
+the user lifts wrong weights.
+
+- Every constant comes from the spreadsheet, with the cell reference in a comment. Do
+  not "clean up" a table into a formula — the workbook hard-codes exceptions, such as 11
+  reps at 67.5% where the formula gives 10.
+- `selfTest()` asserts 48 values against known cells. **It must keep passing.** Run it:
+  ```
+  node -e "require('./SBS-PWA/engine.js').selfTest().forEach(f => console.log(f))"
+  ```
+  Silence means pass.
+- Adding program behaviour means adding assertions for it.
+- Training maxes are **derived, never stored as running values** — week *n* recomputes
+  from the starting max plus every logged rep-out set before it, exactly as the
+  spreadsheet's column-to-column formulas work. Keep it that way: it is what lets the
+  user correct an old entry and have every later weight re-flow.
+
+---
+
+## Project conventions
+
+- **Dark theme only.** The user never uses light mode. Do not add one, and do not add
+  `prefers-color-scheme` light branches. Visual reference is the MacroFactor app:
+  borrow its structure, typography and charts onto dark surfaces.
+- **The PWA is the source of truth.** `SBS-PWA/` must stay independently deployable. The
+  Capacitor app wraps it; it does not fork it.
+- **The sync server is authoritative for data**, not the phone. Browser storage is a
+  cache and an offline outbox, nothing more.
+- **LAN only.** No authentication is by design, because nothing is exposed. Do not add
+  internet-facing features without raising it first — it invalidates that assumption.
+- **No dependencies without a reason.** The server uses built-in `node:sqlite` and no npm
+  packages. The web app has none at all. Keep that unless something genuinely needs it.
+- **No telemetry, ever.** No analytics, no crash reporting, no remote logging, no
+  external fonts or CDN calls from the app.
+
+## Platform facts worth not rediscovering
+
+- iOS Safari has **no Web Bluetooth**. The Polar H10 works in Bluefy or in the native app.
+- **AirPods Pro 3 do have heart-rate sensors**, but readings go to HealthKit, which has
+  no web API. Only a native app can read them.
+- Apple Watch heart rate needs a watchOS companion target for live data.
+- `node:sqlite` works in Node 24 with no flags and no npm package.
+- Capacitor's iOS folder is generated on the macOS CI runner and is **not committed**.
+
+---
+
+## When unsure
+
+Ask. The user is reachable and would rather answer a question than find their training
+log, their home network layout or their Apple ID in a public git history.
