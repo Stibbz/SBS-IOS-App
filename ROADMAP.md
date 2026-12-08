@@ -69,8 +69,12 @@ offline cache; the SQLite file on the server becomes the thing that matters.
 - [x] One-time import of the old `localStorage` blob, which is left in place as a fallback
 - [x] Sync status in the UI: a pill in the header, server address and state in Settings
 - [x] JSON export and restore
-- [ ] **Offline caching is unverified** — service workers are blocked in the test
-      browser, so `sw.js` has never actually run. Needs checking on a real device
+- [x] Offline caching verified in headless Chromium against the sync server: the app
+      shell loads with the network off. This also found and fixed a bug where the
+      service worker cached `/api/health` and `/api/pull`, so the app could report a
+      dead server as reachable and miss new data. `/api/*` now always goes to the network
+- [ ] Offline caching on the iPhone itself (Safari or the native app) is still untested
+- [x] CI: syntax check, engine self-test and a sync-server smoke test on every push
 
 **Conflict handling.** Per-document last-write-wins. Safe here because a session is only
 ever edited on one device at a time in practice. Whole-file sync would not be safe —

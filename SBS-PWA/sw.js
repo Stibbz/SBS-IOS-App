@@ -2,10 +2,14 @@
    Service worker
    Cache-first for the app shell so the gym's dead spots do not matter, with a
    network revalidation so a new version is picked up on the next launch.
-   All training data lives in localStorage, never here.
+   Training data lives in IndexedDB and on the sync server, never here: the
+   sync API (/api/*) is passed straight to the network and never cached, so a
+   status check cannot report a dead server as reachable and a pull cannot
+   return yesterday's documents.
    ========================================================================= */
 
-const CACHE = 'sbs-hypertrophy-v2';
+// Bumped from v2 so activate() purges caches that hold stale API responses.
+const CACHE = 'sbs-hypertrophy-v3';
 const SHELL = [
   './',
   './index.html',
@@ -41,7 +45,11 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
-  if (new URL(request.url).origin !== self.location.origin) return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  // Sync API: always live. Not handling it lets the browser go to the network
+  // and fail honestly when the server is down.
+  if (url.pathname.startsWith('/api/')) return;
 
   event.respondWith(
     caches.match(request).then((cached) => {
@@ -53,7 +61,9 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => cached || caches.match('./index.html'));
+        .catch(() => cached || (request.mode === 'navigate'
+          ? caches.match('./index.html')
+          : Response.error()));
 
       // Serve the cached copy at once, refresh it in the background.
       return cached || network;
