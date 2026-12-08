@@ -1,0 +1,47 @@
+# Runs on every push and pull request. Public repo, so public logs: this job
+# uses only synthetic data, made up below, and never prints a database.
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Syntax check
+        run: for f in SBS-PWA/*.js server/*.js; do node --check "$f"; done
+
+      - name: Engine self-test (48 assertions against the spreadsheet)
+        run: |
+          out=$(node -e "require('./SBS-PWA/engine.js').selfTest().forEach(f => console.log(f))")
+          if [ -n "$out" ]; then echo "$out"; exit 1; fi
+          echo "All assertions passed."
+
+      - name: Sync server smoke test
+        run: |
+          export DATA_DIR="$RUNNER_TEMP/sbs-data" PORT=8788
+          node server/server.js > /dev/null 2>&1 &
+          for i in $(seq 1 20); do curl -fs localhost:8788/api/health > /dev/null && break; sleep 0.5; done
+          curl -fs localhost:8788/api/health | grep -q '"ok":true'
+          curl -fs -X POST localhost:8788/api/push -H 'Content-Type: application/json' \
+            -d '{"docs":[{"id":"session:1-1","body":{"synthetic":true},"updatedAt":1000}]}' \
+            | grep -q '"applied":\["session:1-1"\]'
+          curl -fs 'localhost:8788/api/pull?since=0' | grep -q '"synthetic":true'
+          # A stale write must be rejected
+          curl -fs -X POST localhost:8788/api/push -H 'Content-Type: application/json' \
+            -d '{"docs":[{"id":"session:1-1","body":{"synthetic":false},"updatedAt":500}]}' \
+            | grep -q '"stale"'
+          # The app shell is served from the same origin
+          curl -fs localhost:8788/sw.js | grep -q "sbs-hypertrophy-v3"
+          echo "Server smoke test passed."
