@@ -78,7 +78,7 @@ If Stronger By Science ever want this taken down, it comes down without argument
 | Cross-device sync | Working. Verified: data survives wiping a device and comes back from the server |
 | Offline logging | Working. Verified: a session logged with no connectivity queues and pushes on reconnect |
 | Offline caching (service worker) | Working in desktop Chromium. **Not yet tested on the iPhone** |
-| iPhone native app | Not built yet |
+| iPhone native app | Builds on CI as an unsigned IPA. **Never installed on a real phone yet.** No Bluetooth in the app yet |
 | AirPods Pro 3 heart rate | Not built yet |
 
 See [ROADMAP.md](ROADMAP.md) for what is planned and in what order.
@@ -91,7 +91,7 @@ See [ROADMAP.md](ROADMAP.md) for what is planned and in what order.
 | `SBS-PWA/engine.js` | SBS maths. No DOM, self-testing. |
 | `SBS-PWA/hrm.js` | Bluetooth, heart-rate parsing, rest policy. |
 | `server/` | Sync server. One file, no dependencies. See [server/README.md](server/README.md). |
-| `SBS-App/` | Capacitor wrapper for iOS. Not built yet. |
+| `SBS-App/` | Capacitor wrapper for iOS. See [SBS-App/README.md](SBS-App/README.md). |
 | `CLAUDE.md` | Rules for AI agents working in here. |
 
 ## Running the web app

@@ -1,0 +1,105 @@
+# Builds an unsigned iOS app (.ipa) from SBS-PWA/ and keeps it as a workflow
+# artifact. Signing happens at install time, on the user's side, by the
+# sideloading tool (AltServer), which re-signs with their own Apple ID. No
+# certificates, profiles or Apple account details ever reach this repository
+# or these (public) logs.
+#
+# The ios/ project is generated fresh on every run and never committed.
+name: ios
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'SBS-PWA/**'
+      - 'SBS-App/**'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'SBS-PWA/**'
+      - 'SBS-App/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Capacitor 9 needs Xcode 27. Apple Silicon only.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: SBS-App
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: SBS-App/package-lock.json
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          node --version
+
+      - name: Install Capacitor
+        run: npm ci --no-audit --no-fund
+
+      - name: Copy the web app into www/
+        run: npm run copy-web
+
+      - name: Generate the iOS project
+        run: npx cap add ios
+
+      - name: Apply app settings (Info.plist, icon)
+        run: ./scripts/configure-ios.sh
+
+      - name: Sync web assets and plugins
+        run: npx cap sync ios
+
+      - name: Build (unsigned)
+        run: |
+          # Capacitor 9 generates a Swift Package Manager project; older
+          # CocoaPods projects have a workspace instead. Accept either.
+          if [ -d ios/App/App.xcworkspace ]; then
+            target=(-workspace ios/App/App.xcworkspace)
+          else
+            target=(-project ios/App/App.xcodeproj)
+          fi
+          xcodebuild "${target[@]}" \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            MARKETING_VERSION=0.1.0 \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build -quiet
+
+      - name: Package .ipa
+        run: |
+          app="$RUNNER_TEMP/derived/Build/Products/Release-iphoneos/App.app"
+          [ -d "$app" ] || { echo "No App.app at $app"; exit 1; }
+          stage="$RUNNER_TEMP/ipa"
+          mkdir -p "$stage/Payload"
+          cp -R "$app" "$stage/Payload/"
+          (cd "$stage" && zip -qry SBS-unsigned.ipa Payload)
+          ls -lh "$stage/SBS-unsigned.ipa"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: SBS-unsigned-ipa-${{ github.run_number }}
+          path: ${{ runner.temp }}/ipa/SBS-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30

@@ -105,17 +105,19 @@ light branches.
 
 ## Track 3 — Native iPhone app
 
-- [ ] Capacitor project wrapping `SBS-PWA/`, web assets copied by a sync script
+- [x] Capacitor project wrapping `SBS-PWA/`, web assets copied by a sync script
 - [ ] Transport shim in `hrm.js`: native BLE in the app, Web Bluetooth in a browser
       (the GATT parsing, RMSSD and rest logic are already transport-independent)
 - [ ] `@capacitor-community/bluetooth-le` for the Polar H10
-- [ ] GitHub Actions: macOS runner, `cap add ios`, `pod install`, `xcodebuild` → unsigned IPA
-      (the iOS folder is generated on the runner, never committed from Windows)
+- [x] GitHub Actions: macOS runner, `cap add ios`, `xcodebuild` → unsigned IPA artifact
+      (the iOS folder is generated on the runner, never committed from Windows;
+      Capacitor 9 uses Swift Package Manager, so no `pod install`)
+- [ ] Install the IPA on the phone and check sync against the LAN server
 - [ ] Background-safe rest timer and audio under iOS lifecycle rules
 - [ ] AltServer + anisette in Docker, `network_mode: host` for mDNS
 - [ ] Cron refresh every 12h; Shortcut-triggered refresh only if cron proves unreliable
 
-Versions confirmed current: Capacitor 9.1.1, `@capacitor-community/bluetooth-le` 8.4.0.
+Versions confirmed current: Capacitor 9.1.1 (needs Node 24, Xcode 27; CI uses the `xcode-27` runner), `@capacitor-community/bluetooth-le` 8.4.0.
 
 ---
 

@@ -1,0 +1,12 @@
+{
+  "appId": "app.sbshypertrophy.ios",
+  "appName": "SBS",
+  "webDir": "www",
+  "backgroundColor": "#0b0d10",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0d10",
+    "scrollEnabled": true,
+    "limitsNavigationsToAppBoundDomains": false
+  }
+}
