@@ -4,6 +4,12 @@
 # left on all interfaces so other devices on your network can reach it — do not
 # port-forward this, and do not put it behind a public hostname.
 #
+# Firewall: Docker-published ports bypass ufw's INPUT chain, so a ufw rule will
+# NOT keep this port on the LAN. Restrict it in the DOCKER-USER chain instead.
+#
+# This file is a generic example. The live deployment uses its own compose file
+# and its own data path; see README.md.
+#
 #   docker compose up -d
 #   http://<server-ip>:8788
 

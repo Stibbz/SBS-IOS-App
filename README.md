@@ -74,11 +74,12 @@ If Stronger By Science ever want this taken down, it comes down without argument
 | SBS engine | Working, 48 assertions passing against the spreadsheet |
 | PWA — logging, rest timers, progress | Working, verified in a browser |
 | Polar H10 over Web Bluetooth | Written, **never tested on real hardware** |
-| Sync server | Working. Push/pull, incremental sync, stale-write rejection, path traversal all tested |
+| Sync server | Working. Push/pull, incremental sync, stale-write rejection, path traversal all tested. **Deployed** on the always-on home server |
 | Cross-device sync | Working. Verified: data survives wiping a device and comes back from the server |
 | Offline logging | Working. Verified: a session logged with no connectivity queues and pushes on reconnect |
 | Offline caching (service worker) | Working in desktop Chromium. **Not yet tested on the iPhone** |
 | iPhone native app | Builds on CI as an unsigned IPA. **Never installed on a real phone yet.** No Bluetooth in the app yet |
+| Sideloading (AltServer on the home server) | Running: phone paired, visible over Wi-Fi, AltServer and anisette up. **AltStore install not attempted yet** |
 | AirPods Pro 3 heart rate | Not built yet |
 
 See [ROADMAP.md](ROADMAP.md) for what is planned and in what order.
@@ -92,7 +93,17 @@ See [ROADMAP.md](ROADMAP.md) for what is planned and in what order.
 | `SBS-PWA/hrm.js` | Bluetooth, heart-rate parsing, rest policy. |
 | `server/` | Sync server. One file, no dependencies. See [server/README.md](server/README.md). |
 | `SBS-App/` | Capacitor wrapper for iOS. See [SBS-App/README.md](SBS-App/README.md). |
+| `.github/workflows/` | CI: engine self-test and server smoke test on every push; unsigned IPA build on macOS. |
 | `CLAUDE.md` | Rules for AI agents working in here. |
+
+### What is deliberately not here
+
+The real deployment — the compose files that run the sync server and AltServer on the
+home server, their data paths, the phone's pairing record and every host-specific note —
+lives in a **separate private repository** on that server, which clones this one as a
+plain checkout. It holds LAN addresses, device identifiers and port assignments, so none
+of it can come in here. `docker-compose.yml` in this repo is a generic example, not
+the one in production.
 
 ## Running the web app
 
@@ -115,11 +126,9 @@ iOS Safari having no Web Bluetooth, and what to do about it.
 
 ## Your data
 
-Right now everything lives in browser storage on the device you used, and goes nowhere
-else. There is no telemetry, no analytics and no network calls to anything.
-
-Once the sync server lands, a SQLite file on your own machine becomes the system of
-record. It still goes nowhere else.
+A SQLite file on the sync server, on your own LAN, is the system of record. Browser
+storage on each device is a cache and an offline outbox. Nothing goes anywhere else:
+no telemetry, no analytics, no network calls to anything but your own server.
 
 ---
 

@@ -118,6 +118,41 @@ the user lifts wrong weights.
 - Apple Watch heart rate needs a watchOS companion target for live data.
 - `node:sqlite` works in Node 24 with no flags and no npm package.
 - Capacitor's iOS folder is generated on the macOS CI runner and is **not committed**.
+  Capacitor 9 needs Node 24 and Xcode 27; the GitHub runner label is `xcode-27`.
+- The IPA from CI is **unsigned on purpose**. AltServer signs it with the user's Apple ID
+  at install time. No signing material ever comes near this repo or its CI logs.
+
+### Sideloading and the home server
+
+The deployment lives in a private repository on the server, not here (see README,
+*What is deliberately not here*). Host-specific notes — addresses, ports, device
+identifiers, backup locations — belong there. These general lessons are safe to keep:
+
+- **Never poll anisette's `/`.** That endpoint provisions against Apple, and repeated
+  provisioning risks locking the Apple account. Health-check `/v3/client_info` instead,
+  which is static. Watch for dashboards that auto-refresh `/`.
+- **Anisette reports an error on `/` until the first real sign-in** provisions it. That
+  is expected; judge it by `/v3/client_info` and its log.
+- **Host-networked containers get no port-conflict detection from Docker.** A collision
+  shows up as a silent `EADDRINUSE` crash-loop while `curl` still succeeds against the
+  other process. `ss -tlnp '( sport = :PORT )'` names the real owner.
+- **An AltServer container's healthcheck proves little.** It can stay green while
+  anisette is dead. Check each service separately.
+- **Docker-published ports bypass ufw.** They are DNAT'd and go through `FORWARD` and
+  `DOCKER-USER`, never ufw's `INPUT` chain, so a ufw rule cannot confine the sync
+  server's port to the LAN. Restrict it in `DOCKER-USER` (or bind it to the LAN
+  address). Host-networked services, by contrast, *are* governed by ufw.
+- **Pairing records come as a pair.** Restoring one plist without the other gives a
+  mismatched HostID that iOS rejects with a generic error. They are secrets: never
+  commit them, never print them.
+- The phone needs USB only for the first pairing; after that netmuxd reaches it over
+  Wi-Fi via the stored pairing record.
+- **Don't assume the database is at `server/data/`.** That is only where this repo's
+  example compose file mounts it. A deployment with its own compose file can keep it
+  elsewhere, and starting the example compose there brings the server up on an empty
+  log.
+- Claude's Remote Control sandbox on the server has no `sudo` and no Docker socket.
+  Write the files, then hand the user the exact commands to run.
 
 ---
 
