@@ -74,7 +74,7 @@ If Stronger By Science ever want this taken down, it comes down without argument
 | SBS engine | Working, 48 assertions passing against the spreadsheet |
 | PWA — logging, rest timers, progress | Working, verified in a browser |
 | Polar H10 over Web Bluetooth | Written, **never tested on real hardware** |
-| Sync server | Not built yet |
+| Sync server | Built, API tested end to end. **Client not wired up yet** — the app still uses browser storage only |
 | iPhone native app | Not built yet |
 | AirPods Pro 3 heart rate | Not built yet |
 
@@ -87,7 +87,7 @@ See [ROADMAP.md](ROADMAP.md) for what is planned and in what order.
 | `SBS-PWA/` | The web app. Self-contained, deployable on its own. |
 | `SBS-PWA/engine.js` | SBS maths. No DOM, self-testing. |
 | `SBS-PWA/hrm.js` | Bluetooth, heart-rate parsing, rest policy. |
-| `server/` | Sync server. Not built yet. |
+| `server/` | Sync server. One file, no dependencies. See [server/README.md](server/README.md). |
 | `SBS-App/` | Capacitor wrapper for iOS. Not built yet. |
 | `CLAUDE.md` | Rules for AI agents working in here. |
 

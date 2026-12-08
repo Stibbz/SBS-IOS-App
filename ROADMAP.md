@@ -54,14 +54,18 @@ self-signed certificate or Tailscale becomes necessary. Not now.
 Removes browser storage as the system of record. Browser storage stays, but only as an
 offline cache; the SQLite file on the server becomes the thing that matters.
 
-- [ ] Single-file Node server: static hosting for the web app + a small JSON API
-- [ ] SQLite schema: one `config` document, one document per session, each with `updatedAt`
-- [ ] Sync endpoints: pull changed-since, push changed, newest `updatedAt` wins per document
-- [ ] Client sync layer: IndexedDB cache plus an outbox that drains when the server is reachable
+- [x] Single-file Node server: static hosting for the web app + a small JSON API
+- [x] SQLite schema: one `config` document, one document per session, each with `updatedAt`
+- [x] Sync endpoints: pull changed-since, push changed, newest `updatedAt` wins per document
+- [x] `docker-compose.yml`, bind-mounted database file
+- [x] `VACUUM INTO` backup on startup and daily, keeping 14
+- [x] Verified: incremental pull, stale-write rejection, bad ids, path traversal
+- [ ] **Client sync layer** — IndexedDB cache plus an outbox that drains when reachable
+- [ ] Split the current single `localStorage` blob into `config` + per-session documents
 - [ ] Offline behaviour: a whole session logged with no signal must sync cleanly afterwards
 - [ ] Import the data already in your browser, so nothing logged so far is lost
-- [ ] `docker-compose.yml`, bind-mounted database file
-- [ ] Nightly `VACUUM INTO` backup on a rotation, plus a one-tap JSON export
+- [ ] Sync status in the UI: last synced, pending changes, conflicts
+- [ ] One-tap JSON export
 
 **Conflict handling.** Per-document last-write-wins. Safe here because a session is only
 ever edited on one device at a time in practice. Whole-file sync would not be safe —
