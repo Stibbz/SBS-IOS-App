@@ -5,13 +5,14 @@
    All training data lives in localStorage, never here.
    ========================================================================= */
 
-const CACHE = 'sbs-hypertrophy-v1';
+const CACHE = 'sbs-hypertrophy-v2';
 const SHELL = [
   './',
   './index.html',
   './styles.css',
   './engine.js',
   './hrm.js',
+  './sync.js',
   './app.js',
   './manifest.webmanifest',
   './icon-192.png',

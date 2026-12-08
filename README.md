@@ -74,7 +74,10 @@ If Stronger By Science ever want this taken down, it comes down without argument
 | SBS engine | Working, 48 assertions passing against the spreadsheet |
 | PWA — logging, rest timers, progress | Working, verified in a browser |
 | Polar H10 over Web Bluetooth | Written, **never tested on real hardware** |
-| Sync server | Built, API tested end to end. **Client not wired up yet** — the app still uses browser storage only |
+| Sync server | Working. Push/pull, incremental sync, stale-write rejection, path traversal all tested |
+| Cross-device sync | Working. Verified: data survives wiping a device and comes back from the server |
+| Offline logging | Working. Verified: a session logged with no connectivity queues and pushes on reconnect |
+| Offline caching (service worker) | Written, **unverified** — service workers are blocked in the test browser |
 | iPhone native app | Not built yet |
 | AirPods Pro 3 heart rate | Not built yet |
 

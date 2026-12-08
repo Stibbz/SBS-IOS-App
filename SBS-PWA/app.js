@@ -48,24 +48,11 @@ function defaultState() {
   };
 }
 
-let state = loadState();
-
-function loadState() {
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return seedLifts(defaultState());
-    const parsed = JSON.parse(raw);
-    const merged = { ...defaultState(), ...parsed };
-    merged.profile = { ...defaultState().profile, ...(parsed.profile || {}) };
-    merged.config = { ...defaultState().config, ...(parsed.config || {}) };
-    merged.config.ramp = { ...defaultState().config.ramp, ...(parsed.config?.ramp || {}) };
-    merged.cycle = { ...defaultState().cycle, ...(parsed.cycle || {}) };
-    return seedLifts(merged);
-  } catch (err) {
-    console.warn('Could not read saved data, starting fresh.', err);
-    return seedLifts(defaultState());
-  }
-}
+/* The store owns persistence and assembles this at boot. Everything in the UI
+   works against one state object as before; splitting into per-session
+   documents happens only at the storage edge. */
+let state = seedLifts(defaultState());
+const store = new window.SBSStore.Store();
 
 function seedLifts(s) {
   for (const slot of E.ALL_SLOTS) {
@@ -80,11 +67,7 @@ let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(state));
-    } catch (err) {
-      console.warn('Could not save.', err);
-    }
+    store.persist(state).catch((err) => console.warn('Could not save.', err));
   }, 120);
 }
 
@@ -526,6 +509,19 @@ function topbar(root, title, sub) {
   const t = el('h1', null, title);
   h.prepend(t);
   bar.appendChild(h);
+
+  // Sync state is worth seeing without going looking for it: a session logged
+  // with no signal should visibly still be waiting to go up.
+  const sum = syncSummary();
+  const syncPill = el('button', `pill ${sum.cls}`, sum.text);
+  syncPill.style.cssText = 'cursor:pointer;height:34px;flex:0 0 auto';
+  syncPill.setAttribute('aria-label', `Sync: ${sum.text}`);
+  syncPill.onclick = () => {
+    if (store.status().configured) store.sync().then(afterRemoteChange).catch(() => {});
+    view = 'settings';
+    render();
+  };
+  bar.appendChild(syncPill);
 
   const hrBtn = el('button', 'icon-btn');
   hrBtn.innerHTML = ICONS.heart;
@@ -1484,22 +1480,28 @@ function renderSettings(root) {
   }));
   root.appendChild(cues);
 
+  root.appendChild(renderSyncCard());
+
   const data = el('div', 'card');
   data.appendChild(el('div', 'card-head')).appendChild(el('h2', null, 'Data'));
   const dataNote = el('div', 'tiny faint');
   dataNote.style.marginBottom = '10px';
-  dataNote.textContent = 'Everything is stored in this browser only. Nothing leaves your phone. '
-    + 'Copy your data out now and then so a cleared browser does not lose it.';
+  dataNote.textContent = store.serverUrl
+    ? 'Your server holds the master copy. This device keeps an offline cache. '
+      + 'An export is still worth taking now and then.'
+    : 'No server set, so this device is the only copy. Export regularly, or set a '
+      + 'server above so the data lives somewhere that gets backed up.';
   data.appendChild(dataNote);
   const row = el('div', 'btn-row');
-  const copy = el('button', 'btn ghost', 'Copy my data');
+  const copy = el('button', 'btn ghost', 'Copy export');
   copy.onclick = async () => {
+    const text = JSON.stringify(store.exportAll());
     try {
-      await navigator.clipboard.writeText(JSON.stringify(state));
+      await navigator.clipboard.writeText(text);
       copy.textContent = 'Copied ✓';
-      setTimeout(() => { copy.textContent = 'Copy my data'; }, 1600);
+      setTimeout(() => { copy.textContent = 'Copy export'; }, 1600);
     } catch {
-      openTextSheet('Your data', JSON.stringify(state));
+      openTextSheet('Your data', text);
     }
   };
   row.appendChild(copy);
@@ -1510,15 +1512,24 @@ function renderSettings(root) {
 
   const reset = el('button', 'btn danger block');
   reset.style.marginTop = '8px';
-  reset.textContent = 'Reset everything';
+  reset.textContent = 'Reset this device';
   reset.onclick = () => {
-    openConfirmSheet('Reset everything?', 'This clears your training maxes and every logged session in this browser. It cannot be undone.', () => {
-      localStorage.removeItem(STORE_KEY);
-      state = seedLifts(defaultState());
-      viewWeek = null;
-      view = 'today';
-      render();
-    });
+    openConfirmSheet(
+      'Reset this device?',
+      store.serverUrl
+        ? 'This clears the local cache only. Your server still has everything, and the '
+          + 'next sync will pull it back. To erase for real, delete the database on the server.'
+        : 'This clears your training maxes and every logged session on this device. '
+          + 'There is no server set, so nothing can bring it back.',
+      async () => {
+        await store.wipeLocal();
+        state = seedLifts(defaultState());
+        viewWeek = null;
+        view = 'today';
+        render();
+        store.sync().then(afterRemoteChange).catch(() => {});
+      }
+    );
   };
   data.appendChild(reset);
   root.appendChild(data);
@@ -1531,6 +1542,103 @@ function renderSettings(root) {
     + 'taken from that spreadsheet. This app is a logger for it, not a replacement for the original.';
   about.appendChild(aboutText);
   root.appendChild(about);
+}
+
+/* ---------- Sync -------------------------------------------------------- */
+
+function syncSummary() {
+  const s = store.status();
+  if (!s.configured) return { text: 'Local only', cls: 'warn' };
+  if (s.syncing) return { text: 'Syncing…', cls: '' };
+  if (!s.online) return { text: s.pending ? `Offline · ${s.pending}` : 'Offline', cls: 'warn' };
+  if (s.error) return { text: 'Sync failed', cls: 'warn' };
+  if (s.pending) return { text: `${s.pending} pending`, cls: 'repout' };
+  return { text: 'Synced', cls: 'main' };
+}
+
+function relativeTime(ts) {
+  if (!ts) return 'never';
+  const secs = Math.round((Date.now() - ts) / 1000);
+  if (secs < 60) return 'just now';
+  if (secs < 3600) return `${Math.round(secs / 60)} min ago`;
+  if (secs < 86400) return `${Math.round(secs / 3600)} h ago`;
+  return `${Math.round(secs / 86400)} d ago`;
+}
+
+/** Rebuild state from the store after the server sent us something new. */
+function afterRemoteChange() {
+  state = seedLifts(store.toState(defaultState()));
+  invalidateTm();
+  render();
+}
+
+function renderSyncCard() {
+  const card = el('div', 'card');
+  const head = el('div', 'card-head');
+  head.appendChild(el('h2', null, 'Sync'));
+  const sum = syncSummary();
+  head.appendChild(el('span', `pill ${sum.cls}`, sum.text));
+  card.appendChild(head);
+
+  const note = el('div', 'tiny faint');
+  note.style.marginBottom = '8px';
+  note.textContent = 'Your server holds the master copy so the phone and the desktop agree. '
+    + 'Everything is written on this device first, so logging works with no signal and syncs after.';
+  card.appendChild(note);
+
+  const input = el('input', 'text-input');
+  input.placeholder = 'http://192.168.1.10:8788';
+  input.value = store.serverUrl || '';
+  input.inputMode = 'url';
+  input.spellcheck = false;
+  card.appendChild(formRow('Server address', input));
+
+  const result = el('div', 'tiny faint');
+  result.style.margin = '6px 0 2px';
+  const s = store.status();
+  if (s.error) {
+    result.style.color = 'var(--warn)';
+    result.textContent = s.error;
+  } else if (s.configured) {
+    result.textContent = `Last synced ${relativeTime(s.lastSyncAt)}`
+      + (s.pending ? ` · ${s.pending} change${s.pending === 1 ? '' : 's'} waiting` : '');
+  } else {
+    result.textContent = 'Not set. This device is the only copy of your data.';
+  }
+  card.appendChild(result);
+
+  const row = el('div', 'btn-row');
+  row.style.marginTop = '10px';
+
+  const test = el('button', 'btn ghost', 'Test');
+  test.onclick = async () => {
+    test.disabled = true;
+    test.textContent = 'Testing…';
+    try {
+      const health = await store.testServer(input.value);
+      test.textContent = `OK · ${health.docs} docs`;
+    } catch (err) {
+      test.textContent = 'Failed';
+      result.style.color = 'var(--warn)';
+      result.textContent = err.message;
+    } finally {
+      setTimeout(() => { test.disabled = false; test.textContent = 'Test'; }, 2200);
+    }
+  };
+  row.appendChild(test);
+
+  const saveBtn = el('button', 'btn primary', 'Save and sync');
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Syncing…';
+    await store.setServerUrl(input.value);
+    await store.sync();
+    afterRemoteChange();
+  };
+  row.appendChild(saveBtn);
+  card.appendChild(row);
+
+  return card;
 }
 
 /* ---------- Heart-rate bar ---------------------------------------------- */
@@ -1684,15 +1792,18 @@ function openRestoreSheet() {
     panel.appendChild(ta);
     const go = el('button', 'btn primary block', 'Restore');
     go.style.marginTop = '12px';
-    go.onclick = () => {
+    go.onclick = async () => {
       try {
         const parsed = JSON.parse(ta.value);
         if (!parsed || typeof parsed !== 'object') throw new Error('Not an object');
-        localStorage.setItem(STORE_KEY, JSON.stringify(parsed));
-        state = loadState();
-        invalidateTm();
+        // Accept an export from this version, or the old single-blob format.
+        const payload = parsed.docs
+          ? parsed
+          : { docs: window.SBSStore.stateToDocs({ ...defaultState(), ...parsed }) };
+        await store.importAll(payload);
+        afterRemoteChange();
         closeSheet();
-        render();
+        store.sync().then(afterRemoteChange).catch(() => {});
       } catch (err) {
         alertSheet('Could not restore', 'That does not look like data from this app. Nothing was changed.');
       }
@@ -1935,7 +2046,7 @@ function fmtWeight(value) {
    Boot
    ========================================================================== */
 
-function boot() {
+async function boot() {
   const failures = E.selfTest();
   if (failures.length) console.warn('Engine self-test reported problems; see above.');
 
@@ -1945,18 +2056,54 @@ function boot() {
   });
   document.addEventListener('pointerdown', primeAudio, { once: true });
 
-  // Rest timing is wall-clock based, so returning to the tab recovers cleanly.
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && rest.active) renderRestBar();
-  });
+  // Load before the first render: everything downstream reads `state`
+  // synchronously. A failure here must not leave a blank screen, so fall back
+  // to an empty state and let the user carry on.
+  try {
+    state = seedLifts(await store.init(defaultState()));
+  } catch (err) {
+    console.error('Could not open local storage, running in memory only.', err);
+  }
 
   render();
+
+  // Rest timing is wall-clock based, so returning to the tab recovers cleanly.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (rest.active) renderRestBar();
+    store.sync().then((s) => { if (s) renderSyncIndicator(); }).catch(() => {});
+  });
+
+  // Catch up the moment the network comes back - the walk out of the gym.
+  window.addEventListener('online', () => store.sync().then(afterRemoteChange).catch(() => {}));
+  window.addEventListener('offline', renderSyncIndicator);
+
+  store.onChange((type) => {
+    if (type === 'remote') afterRemoteChange();
+    else renderSyncIndicator();
+  });
+
+  // First sync, then a slow poll so a desktop left open picks up phone edits.
+  store.sync().then(afterRemoteChange).catch(() => {});
+  setInterval(() => store.sync().catch(() => {}), 60_000);
 
   // Service workers are unavailable inside the Claude artifact frame; this is
   // intentionally best-effort so the same files work in both places.
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
+}
+
+/** Update just the sync pill, so a background sync does not redraw the page
+ *  under someone's thumb mid-set. */
+function renderSyncIndicator() {
+  const pill = $('.topbar .pill');
+  if (!pill) return;
+  const sum = syncSummary();
+  pill.className = `pill ${sum.cls}`;
+  pill.style.cssText = 'cursor:pointer;height:34px;flex:0 0 auto';
+  pill.textContent = sum.text;
+  pill.setAttribute('aria-label', `Sync: ${sum.text}`);
 }
 
 document.addEventListener('DOMContentLoaded', boot);

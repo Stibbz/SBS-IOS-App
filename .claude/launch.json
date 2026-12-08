@@ -1,11 +1,6 @@
 {
   "version": "0.0.1",
   "configurations": [
-    {
-      "name": "sbs-pwa",
-      "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8777", "--directory", "SBS-PWA"],
-      "port": 8777
-    }
+    { "name": "sbs", "runtimeExecutable": "node", "runtimeArgs": ["server/server.js"], "port": 8788 }
   ]
 }

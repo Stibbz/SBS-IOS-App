@@ -208,8 +208,11 @@ function serveStatic(req, res, urlPath) {
       if (rel !== '/index.html') return serveStatic(req, res, '/index.html');
       return send(res, 404, { error: 'not found' });
     }
+    // Content-Length rather than chunked: some clients are fussy about
+    // chunked responses, the service worker script fetch among them.
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(full).toLowerCase()] || 'application/octet-stream',
+      'Content-Length': data.length,
       'Cache-Control': 'no-cache'
     });
     res.end(data);

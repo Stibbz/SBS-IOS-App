@@ -60,12 +60,17 @@ offline cache; the SQLite file on the server becomes the thing that matters.
 - [x] `docker-compose.yml`, bind-mounted database file
 - [x] `VACUUM INTO` backup on startup and daily, keeping 14
 - [x] Verified: incremental pull, stale-write rejection, bad ids, path traversal
-- [ ] **Client sync layer** — IndexedDB cache plus an outbox that drains when reachable
-- [ ] Split the current single `localStorage` blob into `config` + per-session documents
-- [ ] Offline behaviour: a whole session logged with no signal must sync cleanly afterwards
-- [ ] Import the data already in your browser, so nothing logged so far is lost
-- [ ] Sync status in the UI: last synced, pending changes, conflicts
-- [ ] One-tap JSON export
+- [x] **Client sync layer** — IndexedDB cache plus an outbox that drains when reachable
+- [x] Split the single `localStorage` blob into `config` + per-session documents
+- [x] Offline behaviour verified: a session logged with no connectivity queues and
+      pushes on reconnect
+- [x] Cross-device verified: wiping a device and reloading pulls everything back,
+      including the derived training-max chain
+- [x] One-time import of the old `localStorage` blob, which is left in place as a fallback
+- [x] Sync status in the UI: a pill in the header, server address and state in Settings
+- [x] JSON export and restore
+- [ ] **Offline caching is unverified** — service workers are blocked in the test
+      browser, so `sw.js` has never actually run. Needs checking on a real device
 
 **Conflict handling.** Per-document last-write-wins. Safe here because a session is only
 ever edited on one device at a time in practice. Whole-file sync would not be safe —
