@@ -15,8 +15,21 @@ Last updated: 2026-12-08
 - [x] Return-to-lifting ramp that caps the last set without breaking autoregulation
 - [x] Published and usable: <https://claude.ai/artifact/BRChjbdsTaFmmnrqMZSR6d>
 
-Works today on desktop and on the phone. **Data does not sync between them** — that
-is what Track 1 fixes, and it is the first thing to build.
+- [x] Sync server built and **deployed on the always-on home server** (Track 1)
+- [x] Native iPhone app builds on CI as an unsigned IPA (Track 3)
+- [x] AltServer running on the home server: phone paired over USB once, now visible
+      over Wi-Fi (Track 3)
+
+## Next up, in order
+
+1. **Install AltStore on the phone** through the home server's AltServer. Never
+   attempted yet. The first Apple sign-in provisions anisette and will ask for 2FA.
+2. **Sideload the SBS IPA** through AltStore, set the sync server address in Settings,
+   allow Local Network, and check a session syncs.
+3. **Confirm a Wi-Fi refresh** from AltStore with no cable attached. That is the proof
+   the whole refresh chain works.
+4. **Native Bluetooth** for the Polar H10 in the app (the `hrm.js` transport shim).
+5. Enter real training maxes. Still the only thing blocking actual use.
 
 ---
 
@@ -49,7 +62,7 @@ self-signed certificate or Tailscale becomes necessary. Not now.
 
 ---
 
-## Track 1 — Sync server  ← **start here**
+## Track 1 — Sync server  ✓ done, deployed
 
 Removes browser storage as the system of record. Browser storage stays, but only as an
 offline cache; the SQLite file on the server becomes the thing that matters.
@@ -73,6 +86,8 @@ offline cache; the SQLite file on the server becomes the thing that matters.
       shell loads with the network off. This also found and fixed a bug where the
       service worker cached `/api/health` and `/api/pull`, so the app could report a
       dead server as reachable and miss new data. `/api/*` now always goes to the network
+- [x] Deployed on the always-on home server from a private homelab compose file that
+      builds from a plain checkout of this repo (see README, *What is deliberately not here*)
 - [ ] Offline caching on the iPhone itself (Safari or the native app) is still untested
 - [x] CI: syntax check, engine self-test and a sync-server smoke test on every push
 
@@ -112,10 +127,14 @@ light branches.
 - [x] GitHub Actions: macOS runner, `cap add ios`, `xcodebuild` → unsigned IPA artifact
       (the iOS folder is generated on the runner, never committed from Windows;
       Capacitor 9 uses Swift Package Manager, so no `pod install`)
-- [ ] Install the IPA on the phone and check sync against the LAN server
+- [ ] Install the IPA on the phone and check sync against the LAN server  ← **next**
 - [ ] Background-safe rest timer and audio under iOS lifecycle rules
-- [ ] AltServer + anisette in Docker, `network_mode: host` for mDNS
-- [ ] Cron refresh every 12h; Shortcut-triggered refresh only if cron proves unreliable
+- [x] AltServer + anisette in Docker, `network_mode: host` for mDNS. Uses the maintained
+      Ben-Diehlci `altserver-linux` fork with netmuxd for Wi-Fi, plus `anisette-v3-server`.
+      Phone paired over USB once; now reached over Wi-Fi only
+- [ ] AltStore installed on the phone via that AltServer (not attempted yet)
+- [ ] A Wi-Fi refresh confirmed end to end, no cable
+- [ ] Forced refresh every 12h, only if AltStore's own background refresh proves unreliable
 
 Versions confirmed current: Capacitor 9.1.1 (needs Node 24, Xcode 27; CI uses the `xcode-27` runner), `@capacitor-community/bluetooth-le` 8.4.0.
 
@@ -149,10 +168,11 @@ you want it.
 **Me:** sync server, client sync layer, redesign, Capacitor project, CI workflow,
 HealthKit plugin, Docker compose files.
 
-**You:** Apple ID for signing, AltServer pairing, running the compose stack, and
-testing the install — I have no iPhone, no macOS and no access to your server, so every
-one of those loops closes on your side.
+**You:** Apple ID for signing, anything needing `sudo` or Docker on the server, and
+testing the install. Claude can reach the server through Remote Control, but its sandbox
+there has no `sudo` and no Docker socket, so it writes files and diagnoses from logs while
+you run the commands. It has no iPhone and no macOS.
 
 **Can't be verified from here:** anything touching real hardware — the H10 connection,
-the HealthKit stream, the IPA install, AltServer refresh. Expect a round or two of
+the HealthKit stream, the IPA install, AltStore refresh. Expect a round or two of
 fixing on those.
