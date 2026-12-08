@@ -1,0 +1,21 @@
+{
+  "name": "sbs-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Capacitor wrapper that ships SBS-PWA/ as a native iOS app.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "copy-web": "node scripts/copy-web.js",
+    "sync": "node scripts/copy-web.js && cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "9.1.1",
+    "@capacitor/ios": "9.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.1.1"
+  }
+}
