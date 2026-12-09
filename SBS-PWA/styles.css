@@ -472,6 +472,9 @@ textarea.text-input { min-height: 72px; padding: 10px 11px; resize: vertical; li
   text-align: right;
 }
 .formrow select { font-family: var(--font); text-align: left; appearance: none; }
+/* Long values (a server address) get the full width under their label. */
+.formrow.wide { grid-template-columns: 1fr; gap: 6px; }
+.formrow.wide input { text-align: left; font-size: 16px; font-weight: 500; }
 .formrow input:focus, .formrow select:focus { outline: none; border-color: var(--accent); }
 
 .lift-setup { display: grid; gap: 8px; }

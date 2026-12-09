@@ -1598,11 +1598,36 @@ function renderSyncCard() {
   card.appendChild(note);
 
   const input = el('input', 'text-input');
-  input.placeholder = 'http://192.168.1.10:8788';
+  const here = location.protocol.startsWith('http') ? location.origin : '';
+  input.placeholder = here || 'https://sbs.example.com';
   input.value = store.serverUrl || '';
   input.inputMode = 'url';
   input.spellcheck = false;
-  card.appendChild(formRow('Server address', input));
+  input.autocapitalize = 'off';
+  const addrRow = formRow('Server address', input);
+  addrRow.classList.add('wide');
+  card.appendChild(addrRow);
+
+  // The app is served by the sync server, so its own address is almost always
+  // the right one. Anything else (an old LAN address, plain http) gets blocked
+  // by the browser and only shows up as "Load failed".
+  if (here && store.serverUrl !== here) {
+    const warn = el('div', 'tiny');
+    warn.style.cssText = 'color:var(--warn);margin-top:6px';
+    warn.textContent = store.serverUrl
+      ? `This differs from the address the app is open on (${here}).`
+      : `The app is open on ${here}.`;
+    card.appendChild(warn);
+    const use = el('button', 'btn ghost', 'Use this address');
+    use.style.marginTop = '6px';
+    use.onclick = async () => {
+      input.value = here;
+      await store.setServerUrl(here);
+      await store.sync();
+      afterRemoteChange();
+    };
+    card.appendChild(use);
+  }
 
   const result = el('div', 'tiny faint');
   result.style.margin = '6px 0 2px';
