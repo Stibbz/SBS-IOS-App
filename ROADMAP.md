@@ -31,9 +31,8 @@ kept intact so it can pick up where it stopped.
 ## Next up, in order
 
 1. **HTTPS on the sync server.** The blocker for everything else on the phone; see
-   below. Configured in the private deployment: the home server's existing reverse
-   proxy, with its single-sign-on login in front, so the phone can sync from the gym.
-   Waiting on deploy.
+   below. **Done 2026-12-09**: the home server's existing reverse proxy, with its
+   single-sign-on login in front, so the phone can sync from the gym.
 2. **Open the app on the iPhone in Safari**, served by the sync server, and check that
    sync works against the LAN server.
 3. **Add to Home Screen** and confirm it launches full screen.
@@ -137,7 +136,7 @@ offline cache; the SQLite file on the server becomes the thing that matters.
 - [x] Deployed on the always-on home server from a private homelab compose file that
       builds from a plain checkout of this repo (see README, *What is deliberately not here*)
 - [x] CI: syntax check, engine self-test and a sync-server smoke test on every push
-- [ ] HTTPS, so the service worker runs on the iPhone (see *Why HTTPS comes first*)
+- [x] HTTPS, so the service worker runs on the iPhone (see *Why HTTPS comes first*)
 - [ ] Offline caching verified on the iPhone itself
 
 **Conflict handling.** Per-document last-write-wins. Safe here because a session is only
@@ -152,9 +151,9 @@ revisiting only if last-write-wins proves wrong in practice.
 
 ## Track 2 — PWA on the iPhone  ← active
 
-- [ ] HTTPS on the sync server, via the existing reverse proxy behind SSO (configured, not yet deployed)
+- [x] HTTPS on the sync server, via the existing reverse proxy behind SSO
 - [ ] When the SSO session expires, show "log in again" instead of "offline" (today the redirect just looks like no connection; sets queue safely meanwhile)
-- [ ] Load the PWA from the server in Safari; sync verified on the phone
+- [x] Load the PWA from the server in Safari; sync verified on the phone
 - [ ] Add to Home Screen; standalone launch, status bar and icon look right in dark
 - [ ] Offline launch and logging verified on the phone, then a clean push on reconnect
 - [ ] Hide or explain the heart-rate button when `navigator.bluetooth` is missing, so
