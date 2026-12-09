@@ -23,6 +23,7 @@ kept intact so it can pick up where it stopped.
 
 - [x] SBS engine ported from the spreadsheet, 48 self-test assertions passing
 - [x] PWA: set logging, rest timers, plate maths, single @8, progress, 21-week view
+- [x] Phone-first redesign: tap-to-log sets, stepper sheets instead of number fields, rep-out picker that previews the training-max change, per-session set count
 - [x] Return-to-lifting ramp that caps the last set without breaking autoregulation
 - [x] Sync server built and deployed on the always-on home server
 - [x] Offline logging and cross-device sync verified in desktop Chromium

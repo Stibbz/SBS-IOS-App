@@ -8,8 +8,8 @@
    return yesterday's documents.
    ========================================================================= */
 
-// v3 purged caches holding stale API responses; v4 ships the sign-in handling.
-const CACHE = 'sbs-hypertrophy-v4';
+// v3 purged stale API responses; v4 shipped sign-in handling; v5 the redesign.
+const CACHE = 'sbs-hypertrophy-v5';
 const SHELL = [
   './',
   './index.html',
