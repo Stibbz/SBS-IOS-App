@@ -5,7 +5,7 @@
 <title>SBS Hypertrophy</title>
 <meta name="claude:search" content="A workout tracker for the Stronger By Science Hypertrophy Template, a 21-week autoregulated lifting program. You enter training maxes, then log weight and reps set by set while the app calculates each session's weights, rep targets and training-max adjustments. A rest timer starts when a set is ticked and can wait for heart rate to recover using a Bluetooth chest strap. Installable to an iPhone home screen as an offline PWA, similar in use to Liftin, Strong or Hevy.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0d10">
+<meta name="theme-color" content="#0c0d10">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="Workout logger for the Stronger By Science Hypertrophy Template, with rest timers driven by heart-rate recovery.">
 
@@ -23,24 +23,18 @@
 
 <main id="app"></main>
 
-<!-- Rest timer, pinned above the nav while a rest is running -->
-<div class="restbar" id="restbar">
-  <div class="restbar-inner">
-    <div class="rest-top">
-      <div class="rest-clock num" id="rest-clock">0:00</div>
-      <div class="rest-info">
-        <div class="rest-label" id="rest-label">Rest</div>
-        <div class="rest-reason" id="rest-reason"></div>
-      </div>
-      <span class="pill hr" id="rest-mode">Timer</span>
-    </div>
-    <div class="rest-progress" id="rest-progress"><i id="rest-fill"></i></div>
-    <div class="rest-actions">
-      <button class="btn ghost" id="rest-minus" type="button">&minus;15s</button>
-      <button class="btn ghost" id="rest-plus" type="button">+15s</button>
-      <button class="btn primary" id="rest-skip" type="button">Done resting</button>
-    </div>
+<!-- Rest timer, floating above the nav while a rest is running -->
+<div class="restbar" id="restbar" role="timer" aria-live="off">
+  <div class="rest-ring" id="rest-progress"><i id="rest-fill"></i></div>
+  <div class="rest-info">
+    <div class="rest-clock" id="rest-clock">0:00</div>
+    <div class="rest-label" id="rest-label">Rest</div>
+    <div class="rest-reason" id="rest-reason"></div>
   </div>
+  <span class="rest-mode" id="rest-mode" hidden></span>
+  <button class="rest-btn" id="rest-minus" type="button" aria-label="Rest 15 seconds shorter">&minus;15</button>
+  <button class="rest-btn" id="rest-plus" type="button" aria-label="Rest 15 seconds longer">+15</button>
+  <button class="rest-btn go" id="rest-skip" type="button">Skip</button>
 </div>
 
 <nav class="nav" id="nav" aria-label="Sections"></nav>
