@@ -517,6 +517,7 @@ function topbar(root, title, sub) {
   syncPill.style.cssText = 'cursor:pointer;height:34px;flex:0 0 auto';
   syncPill.setAttribute('aria-label', `Sync: ${sum.text}`);
   syncPill.onclick = () => {
+    if (store.status().needsSignIn) { signIn(); return; }
     if (store.status().configured) store.sync().then(afterRemoteChange).catch(() => {});
     view = 'settings';
     render();
@@ -1551,6 +1552,7 @@ function syncSummary() {
   if (!s.configured) return { text: 'Local only', cls: 'warn' };
   if (s.syncing) return { text: 'Syncing…', cls: '' };
   if (!s.online) return { text: s.pending ? `Offline · ${s.pending}` : 'Offline', cls: 'warn' };
+  if (s.needsSignIn) return { text: 'Sign in', cls: 'warn' };
   if (s.error) return { text: 'Sync failed', cls: 'warn' };
   if (s.pending) return { text: `${s.pending} pending`, cls: 'repout' };
   return { text: 'Synced', cls: 'main' };
@@ -1563,6 +1565,15 @@ function relativeTime(ts) {
   if (secs < 3600) return `${Math.round(secs / 60)} min ago`;
   if (secs < 86400) return `${Math.round(secs / 3600)} h ago`;
   return `${Math.round(secs / 86400)} d ago`;
+}
+
+/** The shell launches from the service worker's cache, so it never passes the
+ *  SSO gate on its own and an expired login would never be renewed. This
+ *  address tells the service worker to stand aside, so the browser goes to
+ *  the network, the gate redirects to its login page, and the login brings
+ *  the user back here. Local changes are safe in IndexedDB meanwhile. */
+function signIn() {
+  location.href = `./?signin=${Date.now()}`;
 }
 
 /** Rebuild state from the store after the server sent us something new. */
@@ -1636,6 +1647,11 @@ function renderSyncCard() {
     afterRemoteChange();
   };
   row.appendChild(saveBtn);
+  if (s.needsSignIn) {
+    const signInBtn = el('button', 'btn primary', 'Sign in');
+    signInBtn.onclick = signIn;
+    row.appendChild(signInBtn);
+  }
   card.appendChild(row);
 
   return card;
@@ -2059,6 +2075,11 @@ async function boot() {
   // Load before the first render: everything downstream reads `state`
   // synchronously. A failure here must not leave a blank screen, so fall back
   // to an empty state and let the user carry on.
+  // Back from the SSO login (see signIn): tidy the address.
+  if (new URLSearchParams(location.search).has('signin')) {
+    history.replaceState(null, '', location.pathname);
+  }
+
   try {
     state = seedLifts(await store.init(defaultState()));
   } catch (err) {

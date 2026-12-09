@@ -107,6 +107,59 @@ function docsToState(docs, defaults) {
 }
 
 /* --------------------------------------------------------------------------
+   Talking to the server
+   --------------------------------------------------------------------------
+   Every call to the server fails in one of three ways, and they need different
+   words on screen:
+
+     offline  the request never got an answer (no signal, airplane mode, the
+              network still coming up after reconnecting). Nothing is wrong;
+              changes wait in the outbox and go up on the next try.
+     auth     the SSO gate in front of the server answered instead of the
+              server: a redirect to its login page, a 401/403, or a login page
+              served as HTML. Only signing in again fixes it.
+     server   the server itself answered with an error.
+
+   Redirects are never followed. A followed redirect to the login page on
+   another origin fails exactly like a dead network, and one on the same origin
+   returns HTML that would only fail later as a JSON parse error.
+   -------------------------------------------------------------------------- */
+
+class SyncError extends Error {
+  constructor(kind, message) {
+    super(message);
+    this.kind = kind;
+  }
+}
+
+async function apiFetch(url, opts = {}) {
+  let res;
+  try {
+    res = await fetch(url, { cache: 'no-store', ...opts, redirect: 'manual' });
+  } catch (err) {
+    throw new SyncError('offline', 'Server not reachable');
+  }
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)
+      || res.status === 401 || res.status === 403) {
+    throw new SyncError('auth', 'Signed out of the server. Tap Sign in.');
+  }
+  if (!res.ok) throw new SyncError('server', `Server answered ${res.status}`);
+  if (!/json/i.test(res.headers.get('content-type') || '')) {
+    throw new SyncError('auth', 'Got a web page instead of data. Tap Sign in.');
+  }
+  try {
+    return await res.json();
+  } catch (err) {
+    throw new SyncError('server', 'Server sent an unreadable answer');
+  }
+}
+
+// After a failed attempt that looked like no network, try again soon rather
+// than waiting for the minute poll: the 'online' event can fire before the
+// connection actually carries traffic.
+const RETRY_DELAYS = [3_000, 10_000, 30_000];
+
+/* --------------------------------------------------------------------------
    Store
    -------------------------------------------------------------------------- */
 
@@ -118,10 +171,14 @@ class Store {
     this.serverUrl = '';
     this.lastSyncAt = null;
     this.lastError = null;
+    this.errorKind = null;      // 'offline' | 'auth' | 'server' | null
+    this._retries = 0;
     this.syncing = false;
     this.listeners = new Set();
     this._snapshots = new Map(); // id -> JSON string at last write, to detect changes
     this._timer = null;
+    // A fresh connection earns a fresh set of quick retries.
+    if (typeof window !== 'undefined') window.addEventListener('online', () => { this._retries = 0; });
   }
 
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -131,11 +188,14 @@ class Store {
     const pending = [...this.docs.values()].filter((d) => d.dirty).length;
     return {
       configured: !!this.serverUrl,
-      online: navigator.onLine,
+      // navigator.onLine is optimistic, especially on iOS: trust a failed
+      // request over it.
+      online: navigator.onLine && this.errorKind !== 'offline',
       pending,
       syncing: this.syncing,
       lastSyncAt: this.lastSyncAt,
-      error: this.lastError
+      error: this.errorKind === 'offline' ? null : this.lastError,
+      needsSignIn: this.errorKind === 'auth'
     };
   }
 
@@ -253,15 +313,14 @@ class Store {
     this.serverUrl = (url || '').replace(/\/+$/, '');
     await this._setMeta('serverUrl', this.serverUrl);
     this.lastError = null;
+    this.errorKind = null;
     this._emit('config');
   }
 
   async testServer(url) {
     const base = (url || this.serverUrl || '').replace(/\/+$/, '');
     if (!base) throw new Error('No server address set.');
-    const res = await fetch(`${base}/api/health`, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`Server answered ${res.status}`);
-    return res.json();
+    return apiFetch(`${base}/api/health`);
   }
 
   scheduleSync(delay = 1500) {
@@ -283,15 +342,13 @@ class Store {
     try {
       const dirty = [...this.docs.values()].filter((d) => d.dirty);
       if (dirty.length) {
-        const res = await fetch(`${this.serverUrl}/api/push`, {
+        const out = await apiFetch(`${this.serverUrl}/api/push`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             docs: dirty.map((d) => ({ id: d.id, body: d.body, updatedAt: d.updatedAt }))
           })
         });
-        if (!res.ok) throw new Error(`Push failed: ${res.status}`);
-        const out = await res.json();
 
         const clean = [];
         for (const id of out.applied) {
@@ -317,9 +374,7 @@ class Store {
         await this._writeDocs(clean);
       }
 
-      const pullRes = await fetch(`${this.serverUrl}/api/pull?since=${this.lastRev}`, { cache: 'no-store' });
-      if (!pullRes.ok) throw new Error(`Pull failed: ${pullRes.status}`);
-      const pulled = await pullRes.json();
+      const pulled = await apiFetch(`${this.serverUrl}/api/pull?since=${this.lastRev}`);
 
       const incoming = [];
       for (const doc of pulled.docs || []) {
@@ -338,10 +393,16 @@ class Store {
       this.lastRev = pulled.rev ?? this.lastRev;
       this.lastSyncAt = Date.now();
       this.lastError = null;
+      this.errorKind = null;
+      this._retries = 0;
       await this._setMeta('lastRev', this.lastRev);
       await this._setMeta('lastSyncAt', this.lastSyncAt);
     } catch (err) {
       this.lastError = err.message || String(err);
+      this.errorKind = err instanceof SyncError ? err.kind : 'server';
+      if (this.errorKind === 'offline' && this._retries < RETRY_DELAYS.length) {
+        this.scheduleSync(RETRY_DELAYS[this._retries++]);
+      }
     } finally {
       this.syncing = false;
       this._emit(remoteChanged ? 'remote' : 'sync-end');

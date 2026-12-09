@@ -115,8 +115,10 @@ the user lifts wrong weights.
   home server's reverse proxy, with an SSO forward-auth login in front (configured in the
   private deployment, never in this repo). Never expose the server any other way, and
   don't add internet-facing features that bypass that gate without raising it first.
-  The PWA must cope with that login: an expired session turns API calls into redirects,
-  which the client currently treats as offline.
+  The PWA must cope with that login: an expired session turns API calls into redirects.
+  `sync.js` fetches with `redirect: 'manual'` and reports those as "Sign in", network
+  errors as "Offline". The shell launches from the service-worker cache and never meets
+  the gate, so signing in navigates to `/?signin=…`, which the service worker lets through.
 - **No dependencies without a reason.** The server uses built-in `node:sqlite` and no npm
   packages. The web app has none at all. Keep that unless something genuinely needs it.
 - **No telemetry, ever.** No analytics, no crash reporting, no remote logging, no
