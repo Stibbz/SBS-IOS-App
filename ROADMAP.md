@@ -155,7 +155,7 @@ revisiting only if last-write-wins proves wrong in practice.
 - [x] When the SSO session expires, show "Sign in" instead of "Sync failed"; the sign-in link bypasses the service worker so the login gate can renew the session (sets queue safely meanwhile)
 - [x] Load the PWA from the server in Safari; sync verified on the phone
 - [ ] Add to Home Screen; standalone launch, status bar and icon look right in dark
-- [ ] Offline launch and logging verified on the phone, then a clean push on reconnect
+- [x] Offline launch and logging verified on the phone, then a clean push on reconnect (2026-12-09)
 - [ ] Hide or explain the heart-rate button when `navigator.bluetooth` is missing, so
       Safari doesn't offer something it can't do
 - [ ] Keep the screen awake during a session (Wake Lock API), if it behaves in standalone
