@@ -6,7 +6,7 @@
    Local storage is IndexedDB, not localStorage: it survives better, it is not
    limited to ~5 MB, and it does not serialise the whole log on every keystroke.
    The old localStorage blob is imported once and then left alone as a safety
-   net, never deleted.
+   net. Only "Reset this device" deletes it.
 
    The server is the system of record. IndexedDB is a cache plus an outbox:
    everything is written locally first so a whole session can be logged with no
@@ -449,6 +449,10 @@ class Store {
     this._snapshots.clear();
     this.lastRev = 0;
     this.lastSyncAt = null;
+    // The old localStorage blob is kept as a safety net, but a deliberate
+    // reset must take it too: init() re-imports it into an empty store as
+    // dirty documents, which would push the wiped data straight back.
+    try { localStorage.removeItem(LEGACY_KEY); } catch (err) { /* private mode */ }
   }
 }
 
