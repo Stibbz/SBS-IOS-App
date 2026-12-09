@@ -11,27 +11,28 @@ use a Polar H10 to decide when you are recovered enough for the next set.
 
 ## Getting it on your iPhone
 
-The app is a plain static site. Any HTTPS host works. **HTTPS is required** for
-home-screen install and for Bluetooth.
+The phone loads the app **from the sync server** (`../server/`), which hosts these files
+and the sync API on the same origin. That matters twice over:
 
-**Option A — Netlify Drop (quickest, no account needed to start)**
-1. Go to <https://app.netlify.com/drop>
-2. Drag the whole `SBS-PWA` folder onto the page.
-3. Open the URL it gives you on your iPhone.
+- **HTTPS is required for offline use.** Service workers only run in a secure context.
+  Over plain `http://` the page loads and can be added to the home screen, but it will
+  not open with no connection, which is exactly the gym case.
+- An HTTPS page can't call an `http://` API, so a separate static host (Netlify, GitHub
+  Pages) can't talk to a plain-HTTP LAN server.
 
-**Option B — GitHub Pages**
-1. Push `SBS-PWA/` to a repo.
-2. Settings → Pages → deploy from branch, root `/SBS-PWA`.
+Getting HTTPS onto a LAN-only server needs either a locally trusted certificate or
+Tailscale. See [ROADMAP.md](../ROADMAP.md), *Why HTTPS comes first*.
 
-**Option C — local, same Wi-Fi (testing only, no install, no Bluetooth)**
+### Add to the home screen
+Open the server's HTTPS address in Safari → Share → **Add to Home Screen**. It then
+launches full screen with no browser chrome, and with the service worker registered it
+opens and logs with no signal, then syncs when it can reach the server again.
+
+### Local testing, no phone
 ```
 python -m http.server 8777 --directory SBS-PWA
 ```
-then browse to `http://<your-laptop-ip>:8777` from the phone.
-
-### Add to the home screen
-Open the HTTPS URL in Safari → Share → **Add to Home Screen**. It then launches
-full screen with no browser chrome, and keeps working with no signal.
+`localhost` counts as a secure context, so the service worker runs there.
 
 ---
 
@@ -46,15 +47,16 @@ web page, and it applies to the home-screen PWA too. Also:
 | Apple Watch Series 7 | No. watchOS exposes heart rate to native apps only, never to web pages |
 | AirPods Pro 3 | No — but not for the reason you might assume. They *do* have in-ear heart-rate sensors. The readings go to the iPhone and into HealthKit, which has no web API, so no browser can read them. The phone also cannot Web-Bluetooth to itself. They work with the Fitness app and native third-party apps, and sync to gym equipment — just not to a web page. ([Apple](https://support.apple.com/123184)) |
 
-So, two ways to run it:
+So on the iPhone:
 
-- **Safari** — logging, rest timers, progress, offline, home-screen install. Rest uses
-  fixed targets. This is the one to install.
+- **Safari, from the home screen** — logging, rest timers, progress, offline, sync. Rest
+  uses fixed targets. This is the one in use.
 - **[Bluefy](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055)** (free) — the
-  same URL, with the H10 connected and rest driven by heart-rate recovery.
+  same URL with the H10 connected and rest driven by heart-rate recovery. An optional
+  later experiment, not tested yet.
 
-Your data is in browser storage, which is **per browser** — Safari and Bluefy do not
-share it. Use Settings → *Copy my data* / *Restore* to move a session across.
+Browser storage is per browser, so Safari and Bluefy keep separate caches. Both sync to
+the same server, so that only matters while one of them is offline.
 
 ---
 
@@ -137,14 +139,15 @@ the workbook's behaviour exactly.
 | --- | --- |
 | `engine.js` | SBS maths. No DOM. Self-testing. |
 | `hrm.js` | Web Bluetooth, HR parsing, RMSSD, rest policy |
+| `sync.js` | IndexedDB cache, outbox and sync with the server |
 | `app.js` | State, rendering, rest timer |
 | `styles.css` | Dark, large-target, one-handed layout |
 | `sw.js` | Offline cache. **Bump `CACHE` when you change a file.** |
 | `manifest.webmanifest` | Home-screen install |
 
-Training data lives in `localStorage` under `sbs.hypertrophy.v1` and never leaves the
-phone. There is no account and no server. Copy it out occasionally — clearing Safari's
-website data wipes it.
+Training data lives on the sync server, in SQLite. The browser keeps an IndexedDB cache
+and an outbox of unsynced changes, so it works offline and pushes later. Without a server
+configured, the device is the only copy: export regularly from Settings.
 
 Training maxes are never stored as running values: week *n*'s is recomputed from your
 starting max plus every logged rep-out set before it, the same way the spreadsheet's
