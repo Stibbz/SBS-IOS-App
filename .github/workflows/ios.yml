@@ -7,18 +7,12 @@
 # The ios/ project is generated fresh on every run and never committed.
 name: ios
 
+# Parked (2026-12-09): the PWA is the active route and the native app resumes once
+# there is a paid Apple Developer account. Manual runs only until then. To resume,
+# restore these triggers alongside workflow_dispatch:
+#   push:         { branches: [main], paths: ['SBS-PWA/**', 'SBS-App/**', '.github/workflows/ios.yml'] }
+#   pull_request: { paths: ['SBS-PWA/**', 'SBS-App/**', '.github/workflows/ios.yml'] }
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'SBS-PWA/**'
-      - 'SBS-App/**'
-      - '.github/workflows/ios.yml'
-  pull_request:
-    paths:
-      - 'SBS-PWA/**'
-      - 'SBS-App/**'
-      - '.github/workflows/ios.yml'
   workflow_dispatch:
 
 permissions:

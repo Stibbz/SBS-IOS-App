@@ -96,15 +96,25 @@ the user lifts wrong weights.
 
 ## Project conventions
 
+- **The PWA on iOS Safari is the active route.** The native iPhone app (`SBS-App/`,
+  `ios.yml`, AltServer sideloading, the native BLE shim, HealthKit) is **parked, not
+  dropped**: free sideloading failed and the user plans to resume it via TestFlight with
+  a paid Apple Developer account. Keep that code working and don't delete it, but don't
+  spend effort on it unless asked. Don't plan PWA features Safari can't deliver (Web
+  Bluetooth, HealthKit, background alerts); see ROADMAP.md, *What a PWA on iOS Safari
+  can't do*.
+
 - **Dark theme only.** The user never uses light mode. Do not add one, and do not add
   `prefers-color-scheme` light branches. Visual reference is the MacroFactor app:
   borrow its structure, typography and charts onto dark surfaces.
 - **The PWA is the source of truth.** `SBS-PWA/` must stay independently deployable. The
-  Capacitor app wraps it; it does not fork it.
+  Capacitor app, when it resumes, wraps it; it does not fork it.
 - **The sync server is authoritative for data**, not the phone. Browser storage is a
   cache and an offline outbox, nothing more.
 - **LAN only.** No authentication is by design, because nothing is exposed. Do not add
   internet-facing features without raising it first — it invalidates that assumption.
+  HTTPS on the LAN is still needed (service workers require a secure context); the
+  certificate and key belong in the private deployment, never in this repo.
 - **No dependencies without a reason.** The server uses built-in `node:sqlite` and no npm
   packages. The web app has none at all. Keep that unless something genuinely needs it.
 - **No telemetry, ever.** No analytics, no crash reporting, no remote logging, no
@@ -112,17 +122,26 @@ the user lifts wrong weights.
 
 ## Platform facts worth not rediscovering
 
-- iOS Safari has **no Web Bluetooth**. The Polar H10 works in Bluefy or in the native app.
+- iOS Safari has **no Web Bluetooth**, home-screen PWAs included. The Polar H10 works in
+  Bluefy (an optional later experiment, not a current goal) or in the native app.
+- **Service workers need a secure context.** Over plain `http://<lan-address>` Safari loads
+  the page and Add to Home Screen still works, but no service worker registers, so there
+  is no offline launch. An HTTPS page also can't call an `http://` API, so serve the PWA
+  from the sync server itself.
 - **AirPods Pro 3 do have heart-rate sensors**, but readings go to HealthKit, which has
   no web API. Only a native app can read them.
 - Apple Watch heart rate needs a watchOS companion target for live data.
 - `node:sqlite` works in Node 24 with no flags and no npm package.
-- Capacitor's iOS folder is generated on the macOS CI runner and is **not committed**.
+- *(Native route, parked)* Capacitor's iOS folder is generated on the macOS CI runner and is **not committed**.
   Capacitor 9 needs Node 24 and Xcode 27; the GitHub runner label is `xcode-27`.
 - The IPA from CI is **unsigned on purpose**. AltServer signs it with the user's Apple ID
   at install time. No signing material ever comes near this repo or its CI logs.
 
 ### Sideloading and the home server
+
+Sideloading is **parked** with the native app (free AltStore install failed at Apple
+sign-in; a paid account and TestFlight replace it later). The server lessons below still
+apply to the sync server.
 
 The deployment lives in a private repository on the server, not here (see README,
 *What is deliberately not here*). Host-specific notes — addresses, ports, device

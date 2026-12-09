@@ -69,18 +69,22 @@ If Stronger By Science ever want this taken down, it comes down without argument
 
 ## Status
 
+**Current route: the PWA.** The iPhone uses the web app in Safari, installed to the home
+screen and synced to a server on the home LAN. A native iPhone app exists but is
+**parked** until there is a paid Apple Developer account; see the roadmap.
+
 | Part | State |
 | --- | --- |
 | SBS engine | Working, 48 assertions passing against the spreadsheet |
 | PWA — logging, rest timers, progress | Working, verified in a browser |
-| Polar H10 over Web Bluetooth | Written, **never tested on real hardware** |
 | Sync server | Working. Push/pull, incremental sync, stale-write rejection, path traversal all tested. **Deployed** on the always-on home server |
 | Cross-device sync | Working. Verified: data survives wiping a device and comes back from the server |
 | Offline logging | Working. Verified: a session logged with no connectivity queues and pushes on reconnect |
-| Offline caching (service worker) | Working in desktop Chromium. **Not yet tested on the iPhone** |
-| iPhone native app | Builds on CI as an unsigned IPA. **Never installed on a real phone yet.** No Bluetooth in the app yet |
-| Sideloading (AltServer on the home server) | Running: phone paired, visible over Wi-Fi, AltServer and anisette up. **AltStore install not attempted yet** |
-| AirPods Pro 3 heart rate | Not built yet |
+| Offline caching (service worker) | Working in desktop Chromium. **Needs HTTPS on the server before it can work on the iPhone** |
+| PWA on the iPhone | **Active work.** Not yet installed to the home screen |
+| Polar H10 over Web Bluetooth | Written, **never tested on real hardware**. Desktop Chrome or Bluefy only: Safari has no Web Bluetooth |
+| iPhone native app | **Parked.** Builds on CI as an unsigned IPA (manual trigger). Free sideloading failed at Apple sign-in; resumes via TestFlight with a paid developer account |
+| AirPods Pro 3 heart rate | Parked with the native app. Not built |
 
 See [ROADMAP.md](ROADMAP.md) for what is planned and in what order.
 
@@ -92,8 +96,8 @@ See [ROADMAP.md](ROADMAP.md) for what is planned and in what order.
 | `SBS-PWA/engine.js` | SBS maths. No DOM, self-testing. |
 | `SBS-PWA/hrm.js` | Bluetooth, heart-rate parsing, rest policy. |
 | `server/` | Sync server. One file, no dependencies. See [server/README.md](server/README.md). |
-| `SBS-App/` | Capacitor wrapper for iOS. See [SBS-App/README.md](SBS-App/README.md). |
-| `.github/workflows/` | CI: engine self-test and server smoke test on every push; unsigned IPA build on macOS. |
+| `SBS-App/` | Capacitor wrapper for iOS. **Parked**, kept for later. See [SBS-App/README.md](SBS-App/README.md). |
+| `.github/workflows/` | CI: engine self-test and server smoke test on every push; unsigned IPA build on macOS, manual only while parked. |
 | `CLAUDE.md` | Rules for AI agents working in here. |
 
 ### What is deliberately not here
@@ -121,8 +125,9 @@ node -e "require('./SBS-PWA/engine.js').selfTest().forEach(f => console.log(f))"
 
 Silence means all 48 assertions passed.
 
-For the iPhone, see [SBS-PWA/README.md](SBS-PWA/README.md) — including the part about
-iOS Safari having no Web Bluetooth, and what to do about it.
+For the iPhone, see [SBS-PWA/README.md](SBS-PWA/README.md). In short: load it from the
+sync server over HTTPS, add it to the home screen, and expect no heart-rate strap in
+Safari, which has no Web Bluetooth.
 
 ## Your data
 

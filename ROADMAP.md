@@ -3,33 +3,66 @@
 Working doc. The goal: the SBS Hypertrophy Template as an app you actually use —
 on the iPhone in the gym, on the desktop at home, one shared set of data you trust.
 
-Last updated: 2026-12-08
+Last updated: 2026-12-09
 
 ---
+
+## Current direction: the PWA on the iPhone
+
+**The PWA is the active route.** The iPhone runs `SBS-PWA/` from Safari, installed to
+the home screen, served by the sync server on the home LAN. Everything below is about
+getting that working day to day.
+
+**The native IPA route is parked, not abandoned** (see *Parked — native iPhone app*).
+Free sideloading failed at the Apple sign-in step, so there is currently no way to get
+an IPA onto the phone. A paid Apple Developer account ($99/year) is expected soon, and
+with it the plan is to resume the native app through TestFlight. All of that code is
+kept intact so it can pick up where it stopped.
 
 ## Where we are now
 
 - [x] SBS engine ported from the spreadsheet, 48 self-test assertions passing
 - [x] PWA: set logging, rest timers, plate maths, single @8, progress, 21-week view
-- [x] Polar H10 over Web Bluetooth, with HR-recovery-driven rest
 - [x] Return-to-lifting ramp that caps the last set without breaking autoregulation
+- [x] Sync server built and deployed on the always-on home server
+- [x] Offline logging and cross-device sync verified in desktop Chromium
 - [x] Published and usable: <https://claude.ai/artifact/BRChjbdsTaFmmnrqMZSR6d>
-
-- [x] Sync server built and **deployed on the always-on home server** (Track 1)
-- [x] Native iPhone app builds on CI as an unsigned IPA (Track 3)
-- [x] AltServer running on the home server: phone paired over USB once, now visible
-      over Wi-Fi (Track 3)
 
 ## Next up, in order
 
-1. **Install AltStore on the phone** through the home server's AltServer. Never
-   attempted yet. The first Apple sign-in provisions anisette and will ask for 2FA.
-2. **Sideload the SBS IPA** through AltStore, set the sync server address in Settings,
-   allow Local Network, and check a session syncs.
-3. **Confirm a Wi-Fi refresh** from AltStore with no cable attached. That is the proof
-   the whole refresh chain works.
-4. **Native Bluetooth** for the Polar H10 in the app (the `hrm.js` transport shim).
-5. Enter real training maxes. Still the only thing blocking actual use.
+1. **HTTPS on the sync server.** The blocker for everything else on the phone; see
+   below. Needs a choice between a local certificate authority and Tailscale.
+2. **Open the app on the iPhone in Safari**, served by the sync server, and check that
+   sync works against the LAN server.
+3. **Add to Home Screen** and confirm it launches full screen.
+4. **Offline on the iPhone.** Turn off Wi-Fi and mobile data, launch from the home
+   screen, log a set, then reconnect at home and confirm it pushes. This is the gym
+   case: the gym is not on the home LAN, so the phone works offline there and syncs on
+   return.
+5. **Enter real training maxes.** Still the only thing blocking actual use.
+
+### Why HTTPS comes first
+
+Service workers only run in a secure context. Over plain `http://<lan-address>:8788`,
+Safari will load the app and Add to Home Screen will still work, but **no service
+worker registers**. That means no offline app shell: open it at the gym with no route
+to the home server and it does not load at all. IndexedDB and the outbox work over
+HTTP, but they are no use if the page can't open.
+
+The page and the API also have to share an origin, or at least both be HTTPS: an
+HTTPS page cannot call an `http://` API (mixed content). So the phone should load the
+PWA **from the sync server itself**, not from a separate static host.
+
+Options, both keeping the app off the public internet:
+
+| Option | How | Trade-offs |
+| --- | --- | --- |
+| **Local CA** | Make a private CA on the server, issue a cert for the server's LAN address, install the CA profile on the iPhone and turn on full trust for it (Settings → General → About → Certificate Trust Settings) | Stays strictly LAN-only, no new accounts. Cert renewal is manual. Apple requires a SAN, `serverAuth` EKU and at most 825 days of validity. Phone only syncs at home, which the outbox already handles |
+| **Tailscale** | Tailscale on the server and the phone; `tailscale serve` gives a real HTTPS certificate | Sync works from anywhere, including the gym, and no profile to install. Adds an account and an app. The `*.ts.net` name lands in public Certificate Transparency logs. Changes the LAN-only assumption, so it needs a conscious decision |
+
+The server could terminate TLS itself (`node:https`, still no npm packages) or sit
+behind a reverse proxy in the private deployment. Either way, the certificate and key
+live in the private deployment repo, never here.
 
 ---
 
@@ -38,27 +71,41 @@ Last updated: 2026-12-08
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Program | SBS Hypertrophy Template, 3× | Matches the Mon/Wed/Fri plan; chest covered by bench + incline + DB bench |
-| Distribution | Route A: GitHub Actions build, sideload | Free; upgrades to TestFlight later by changing only the signing step |
-| Sideload refresh | AltServer in Docker on the always-on server | More reliable than SideStore's VPN approach |
+| Distribution (now) | PWA from the sync server, installed to the home screen | Free and works today. Native route parked until a paid developer account |
+| Distribution (later) | Native app via TestFlight | Needs the $99 Apple Developer account; unlocks native Bluetooth and HealthKit |
 | Users | Single user, no accounts | Nothing to authenticate |
-| Network | LAN only, no internet exposure | Big simplification: no TLS, no reverse proxy, no auth surface |
+| Network | LAN only, no internet exposure | Big simplification: no auth surface. HTTPS on the LAN is still needed for the service worker |
 | Server stack | Node 24 + built-in `node:sqlite`, no npm deps | Verified working; one file, one SQLite database, nothing to rot |
 | Design | MacroFactor as reference, **dark only** | Same Stronger By Science people; no light mode is ever used, so none gets built |
-| Code source of truth | The PWA | The native app wraps it; `SBS-PWA/` stays independently deployable |
+| Code source of truth | The PWA | The native app, when it resumes, wraps it; `SBS-PWA/` stays independently deployable |
 | Data source of truth | The server | The phone is where writes *originate*, but the server holds the durable, backed-up copy |
 | Repository | Public GitHub | Free macOS CI minutes; nothing sensitive in the source. Whitelist `.gitignore` keeps the SBS spreadsheets and all personal data out |
 
-### A conflict that resolved itself
+---
 
-LAN-only means plain HTTP, which normally costs you Web Bluetooth, service workers and
-home-screen install — all three need a secure context. It does not bite us:
+## What a PWA on iOS Safari can't do
 
-- The iPhone **native app** serves from `capacitor://localhost`, which *is* a secure
-  context, and uses native Bluetooth anyway.
-- The **desktop** browser needs neither Bluetooth nor offline.
+Dropped from the current plan. These come back only with the native app.
 
-If we ever want the Safari PWA on the phone against the LAN server, that is when a
-self-signed certificate or Tailscale becomes necessary. Not now.
+| Feature | Why not | Where it goes |
+| --- | --- | --- |
+| Polar H10 in Safari | Safari has **no Web Bluetooth**, including home-screen PWAs | Native app later. Bluefy is an optional experiment meanwhile (below) |
+| AirPods Pro 3 heart rate | Readings go to HealthKit, which has no web API | Native app only (parked Track 4) |
+| Apple Watch live heart rate | Native watchOS companion only | Out of scope |
+| Rest-timer alerts with the app in the background or the phone locked | Safari suspends backgrounded pages; Web Push would need an internet-facing push service | The timer runs off timestamps, so it is correct when you come back to it. Keeping the screen awake with the Wake Lock API is worth trying instead |
+| Heart-rate-driven rest | Depends on the strap | Fixed rest targets on the phone for now |
+
+The Bluetooth and HR-recovery code in `hrm.js` **stays**. It works in desktop Chrome and
+in Bluefy, and the native app will reuse its parsing and rest logic.
+
+### Optional later: Bluefy
+
+[Bluefy](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055) is an iOS
+browser that implements Web Bluetooth, so the same URL could drive rest from the H10.
+**Not a current goal.** Worth an evening once the Safari PWA is in daily use. Things to
+check when it happens: whether Bluefy runs service workers and keeps its storage, how it
+handles a locally trusted certificate, and that its storage is separate from Safari's
+(the sync server makes that a non-issue).
 
 ---
 
@@ -82,14 +129,13 @@ offline cache; the SQLite file on the server becomes the thing that matters.
 - [x] One-time import of the old `localStorage` blob, which is left in place as a fallback
 - [x] Sync status in the UI: a pill in the header, server address and state in Settings
 - [x] JSON export and restore
-- [x] Offline caching verified in headless Chromium against the sync server: the app
-      shell loads with the network off. This also found and fixed a bug where the
-      service worker cached `/api/health` and `/api/pull`, so the app could report a
-      dead server as reachable and miss new data. `/api/*` now always goes to the network
+- [x] Offline caching verified in headless Chromium against the sync server. Also fixed
+      the service worker caching `/api/*`, which could make a dead server look reachable
 - [x] Deployed on the always-on home server from a private homelab compose file that
       builds from a plain checkout of this repo (see README, *What is deliberately not here*)
-- [ ] Offline caching on the iPhone itself (Safari or the native app) is still untested
 - [x] CI: syntax check, engine self-test and a sync-server smoke test on every push
+- [ ] HTTPS, so the service worker runs on the iPhone (see *Why HTTPS comes first*)
+- [ ] Offline caching verified on the iPhone itself
 
 **Conflict handling.** Per-document last-write-wins. Safe here because a session is only
 ever edited on one device at a time in practice. Whole-file sync would not be safe —
@@ -101,7 +147,22 @@ revisiting only if last-write-wins proves wrong in practice.
 
 ---
 
-## Track 2 — MacroFactor-style redesign
+## Track 2 — PWA on the iPhone  ← active
+
+- [ ] HTTPS on the sync server (local CA or Tailscale)
+- [ ] Load the PWA from the server in Safari; sync verified on the phone
+- [ ] Add to Home Screen; standalone launch, status bar and icon look right in dark
+- [ ] Offline launch and logging verified on the phone, then a clean push on reconnect
+- [ ] Hide or explain the heart-rate button when `navigator.bluetooth` is missing, so
+      Safari doesn't offer something it can't do
+- [ ] Keep the screen awake during a session (Wake Lock API), if it behaves in standalone
+- [ ] Check storage survives: iOS can evict website data for sites not opened in a
+      while. The server copy makes this recoverable, but it should be known
+- [ ] Real training maxes entered
+
+---
+
+## Track 3 — MacroFactor-style redesign
 
 Independent of everything else; can land whenever.
 
@@ -118,31 +179,46 @@ light branches.
 
 ---
 
-## Track 3 — Native iPhone app
+## Parked — native iPhone app
 
-- [x] Capacitor project wrapping `SBS-PWA/`, web assets copied by a sync script
+**Status: paused 2026-12-09, resumable.** Nothing here was deleted. Resume once there is
+a paid Apple Developer account.
+
+**Why it stopped.** Free sideloading through AltServer on the home server got as far as
+pairing the phone over Wi-Fi, but the Apple sign-in step never succeeded: the local
+anisette server could not provision, and a public anisette server reached Apple but the
+sign-in was refused. With no working free route, there is no way to install the IPA.
+
+**How it resumes.** With a paid account, switch distribution to **TestFlight** (or
+direct development installs). Only the signing step changes: the Capacitor project and
+the CI build already exist. Signing must still keep certificates and profiles out of
+this public repo and its logs, so that step needs designing (encrypted secrets, or
+signing outside CI).
+
+What exists and is kept:
+
+- [x] `SBS-App/` — Capacitor project wrapping `SBS-PWA/`, web assets copied by a sync script
+- [x] `.github/workflows/ios.yml` — macOS runner, `cap add ios`, `xcodebuild` → unsigned
+      IPA artifact. Last run green. **Now manual-only** (Actions → ios → *Run workflow*)
+      so a parked build doesn't run on every push
+- [x] AltServer + anisette in Docker on the home server, phone paired. Superseded by
+      TestFlight once resumed, and can be torn down then
+
+Still to do when it resumes:
+
+- [ ] Signing and TestFlight upload
+- [ ] Install on the phone and check sync against the LAN server
 - [ ] Transport shim in `hrm.js`: native BLE in the app, Web Bluetooth in a browser
       (the GATT parsing, RMSSD and rest logic are already transport-independent)
 - [ ] `@capacitor-community/bluetooth-le` for the Polar H10
-- [x] GitHub Actions: macOS runner, `cap add ios`, `xcodebuild` → unsigned IPA artifact
-      (the iOS folder is generated on the runner, never committed from Windows;
-      Capacitor 9 uses Swift Package Manager, so no `pod install`)
-- [ ] Install the IPA on the phone and check sync against the LAN server  ← **next**
 - [ ] Background-safe rest timer and audio under iOS lifecycle rules
-- [x] AltServer + anisette in Docker, `network_mode: host` for mDNS. Uses the maintained
-      Ben-Diehlci `altserver-linux` fork with netmuxd for Wi-Fi, plus `anisette-v3-server`.
-      Phone paired over USB once; now reached over Wi-Fi only
-- [ ] AltStore installed on the phone via that AltServer (not attempted yet)
-- [ ] A Wi-Fi refresh confirmed end to end, no cable
-- [ ] Forced refresh every 12h, only if AltStore's own background refresh proves unreliable
 
-Versions confirmed current: Capacitor 9.1.1 (needs Node 24, Xcode 27; CI uses the `xcode-27` runner), `@capacitor-community/bluetooth-le` 8.4.0.
+Versions last confirmed 2026-12-08: Capacitor 9.1.1 (needs Node 24, Xcode 27; CI uses the
+`xcode-27` runner), `@capacitor-community/bluetooth-le` 8.4.0. Re-check before resuming.
 
----
+### Parked — Track 4, AirPods Pro 3 heart rate
 
-## Track 4 — AirPods Pro 3 heart rate
-
-Needs Track 3 first. This is the only way to get AirPods HR — HealthKit has no web API.
+Needs the native app. HealthKit has no web API, so this is the only way to get AirPods HR.
 
 - [ ] HealthKit plugin reading live workout heart rate
 - [ ] Feed it into the same `hr` object the strap feeds, so the rest engine stays unaware
@@ -156,23 +232,22 @@ you want it.
 
 ## Open questions
 
-1. **Training maxes.** Still unset. The app needs real numbers before week 1, and SBS
-   advises estimating low. This is the only thing blocking actual use.
-   *(Resolved: the repo lives at `source/repos/SBS-IOS-App`, a clean folder with no
-   spreadsheets in it, pushed to <https://github.com/Stibbz/SBS-IOS-App>.)*
+1. **HTTPS: local CA or Tailscale?** See *Why HTTPS comes first*.
+2. **Training maxes.** Still unset. The app needs real numbers before week 1, and SBS
+   advises estimating low.
 
 ---
 
 ## Who does what
 
-**Me:** sync server, client sync layer, redesign, Capacitor project, CI workflow,
-HealthKit plugin, Docker compose files.
+**Me:** sync server, client sync layer, redesign, HTTPS setup files, and the native app
+work once it resumes.
 
-**You:** Apple ID for signing, anything needing `sudo` or Docker on the server, and
-testing the install. Claude can reach the server through Remote Control, but its sandbox
-there has no `sudo` and no Docker socket, so it writes files and diagnoses from logs while
-you run the commands. It has no iPhone and no macOS.
+**You:** anything needing `sudo` or Docker on the server, trusting the certificate on
+the phone, and testing on the iPhone. Claude can reach the server through Remote
+Control, but its sandbox there has no `sudo` and no Docker socket, so it writes files and
+diagnoses from logs while you run the commands. It has no iPhone and no macOS.
 
-**Can't be verified from here:** anything touching real hardware — the H10 connection,
-the HealthKit stream, the IPA install, AltStore refresh. Expect a round or two of
+**Can't be verified from here:** anything on the real phone — Safari's service worker,
+home-screen behaviour, storage eviction, certificate trust. Expect a round or two of
 fixing on those.

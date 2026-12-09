@@ -1,19 +1,23 @@
 # SBS-App — the iPhone app
 
+> **Parked (2026-12-09).** The PWA in Safari is the current route. Free sideloading
+> failed at the Apple sign-in step, so this app has never been installed. It is kept
+> intact to resume with a paid Apple Developer account via TestFlight; see
+> [ROADMAP.md](../ROADMAP.md), *Parked — native iPhone app*.
+
 A [Capacitor](https://capacitorjs.com/) wrapper that ships `../SBS-PWA/` as a native iOS
 app. It does not fork the web app: every build copies a fresh `SBS-PWA/` into `www/`
 and bundles that.
 
 ## Getting the app
 
-You don't build it yourself. GitHub Actions does, on a macOS runner, on every push to
-`main` that touches `SBS-PWA/`, `SBS-App/` or the workflow:
+You don't build it yourself. GitHub Actions does, on a macOS runner. While the app is
+parked the build is **manual only**: Actions → ios → *Run workflow*. When it resumes,
+restore the `push` and `pull_request` triggers in `.github/workflows/ios.yml`.
 
 1. Open the repository's **Actions** tab, then the latest green **ios** run.
 2. Download the **SBS-unsigned-ipa-N** artifact (a zip containing `SBS-unsigned.ipa`).
 3. Sideload it with AltServer/AltStore, which re-signs it with your own Apple ID.
-
-You can also start a build by hand: Actions → ios → *Run workflow*.
 
 The IPA is **unsigned**. That is deliberate: signing needs an Apple ID, certificates and
 provisioning profiles, and none of those go anywhere near a public repository or its
