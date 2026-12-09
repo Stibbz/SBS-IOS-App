@@ -152,7 +152,7 @@ revisiting only if last-write-wins proves wrong in practice.
 ## Track 2 — PWA on the iPhone  ← active
 
 - [x] HTTPS on the sync server, via the existing reverse proxy behind SSO
-- [ ] When the SSO session expires, show "log in again" instead of "offline" (today the redirect just looks like no connection; sets queue safely meanwhile)
+- [x] When the SSO session expires, show "Sign in" instead of "Sync failed"; the sign-in link bypasses the service worker so the login gate can renew the session (sets queue safely meanwhile)
 - [x] Load the PWA from the server in Safari; sync verified on the phone
 - [ ] Add to Home Screen; standalone launch, status bar and icon look right in dark
 - [ ] Offline launch and logging verified on the phone, then a clean push on reconnect

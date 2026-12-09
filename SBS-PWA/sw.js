@@ -8,8 +8,8 @@
    return yesterday's documents.
    ========================================================================= */
 
-// Bumped from v2 so activate() purges caches that hold stale API responses.
-const CACHE = 'sbs-hypertrophy-v3';
+// v3 purged caches holding stale API responses; v4 ships the sign-in handling.
+const CACHE = 'sbs-hypertrophy-v4';
 const SHELL = [
   './',
   './index.html',
@@ -30,7 +30,10 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE)
       .then((cache) => cache.addAll(SHELL))
       .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
+    // No catch: if the shell cannot be fetched in full (no signal, or the SSO
+    // gate answered instead), the install fails and the old worker and its
+    // complete cache stay in charge. Activating anyway would delete that
+    // cache and leave nothing to launch offline.
   );
 });
 
@@ -50,12 +53,15 @@ self.addEventListener('fetch', (event) => {
   // Sync API: always live. Not handling it lets the browser go to the network
   // and fail honestly when the server is down.
   if (url.pathname.startsWith('/api/')) return;
+  // Sign-in (see signIn() in app.js): let the navigation reach the SSO gate.
+  if (request.mode === 'navigate' && url.searchParams.has('signin')) return;
 
   event.respondWith(
     caches.match(request).then((cached) => {
       const network = fetch(request)
         .then((response) => {
-          if (response && response.status === 200 && response.type === 'basic') {
+          // Never cache a login page that a redirect landed on.
+          if (response && response.status === 200 && response.type === 'basic' && !response.redirected) {
             const copy = response.clone();
             caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
           }
