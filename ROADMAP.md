@@ -31,7 +31,7 @@ kept intact so it can pick up where it stopped.
 ## Next up, in order
 
 1. **HTTPS on the sync server.** The blocker for everything else on the phone; see
-   below. Needs a choice between a local certificate authority and Tailscale.
+   below. Planned through the home server's existing reverse proxy, kept LAN-only.
 2. **Open the app on the iPhone in Safari**, served by the sync server, and check that
    sync works against the LAN server.
 3. **Add to Home Screen** and confirm it launches full screen.
@@ -53,10 +53,11 @@ The page and the API also have to share an origin, or at least both be HTTPS: an
 HTTPS page cannot call an `http://` API (mixed content). So the phone should load the
 PWA **from the sync server itself**, not from a separate static host.
 
-Options, both keeping the app off the public internet:
+Options, all keeping the app off the public internet:
 
 | Option | How | Trade-offs |
 | --- | --- | --- |
+| **Existing reverse proxy** *(preferred)* | Route a hostname on a domain you own through the home server's existing Traefik, with a certificate from a DNS challenge. The hostname resolves only on the LAN (local DNS, or a DNS-only record to a private address, never proxied through a CDN), and Traefik allows LAN source addresses only | A real certificate, nothing to install on the phone, renewal handled by the proxy. Phone syncs only at home. A wildcard certificate keeps the app's hostname out of public Certificate Transparency logs. The domain and proxy config live in the private deployment repo |
 | **Local CA** | Make a private CA on the server, issue a cert for the server's LAN address, install the CA profile on the iPhone and turn on full trust for it (Settings → General → About → Certificate Trust Settings) | Stays strictly LAN-only, no new accounts. Cert renewal is manual. Apple requires a SAN, `serverAuth` EKU and at most 825 days of validity. Phone only syncs at home, which the outbox already handles |
 | **Tailscale** | Tailscale on the server and the phone; `tailscale serve` gives a real HTTPS certificate | Sync works from anywhere, including the gym, and no profile to install. Adds an account and an app. The `*.ts.net` name lands in public Certificate Transparency logs. Changes the LAN-only assumption, so it needs a conscious decision |
 
@@ -149,7 +150,7 @@ revisiting only if last-write-wins proves wrong in practice.
 
 ## Track 2 — PWA on the iPhone  ← active
 
-- [ ] HTTPS on the sync server (local CA or Tailscale)
+- [ ] HTTPS on the sync server, via the existing reverse proxy
 - [ ] Load the PWA from the server in Safari; sync verified on the phone
 - [ ] Add to Home Screen; standalone launch, status bar and icon look right in dark
 - [ ] Offline launch and logging verified on the phone, then a clean push on reconnect
@@ -232,7 +233,8 @@ you want it.
 
 ## Open questions
 
-1. **HTTPS: local CA or Tailscale?** See *Why HTTPS comes first*.
+1. **HTTPS:** route through the existing reverse proxy, kept LAN-only (preferred), or
+   expose it publicly behind an access gate? See *Why HTTPS comes first*.
 2. **Training maxes.** Still unset. The app needs real numbers before week 1, and SBS
    advises estimating low.
 
