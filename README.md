@@ -33,7 +33,9 @@ Use it, fork it, strip it for parts. Just know what you picked up.
 
 There is no authentication, no authorisation and no rate limiting, because it is
 designed to run on a private LAN and nothing else. **Do not port-forward it, do not put
-it on a public IP, and do not stick it behind a domain and call it done.** Anyone who
+it on a public IP, and do not stick it behind a domain and call it done.** The one
+deployment that reaches it from outside does so only through a reverse proxy with a
+single-sign-on login in front. Anyone who
 can reach it can read and overwrite everything in it.
 
 ---

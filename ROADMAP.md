@@ -31,7 +31,9 @@ kept intact so it can pick up where it stopped.
 ## Next up, in order
 
 1. **HTTPS on the sync server.** The blocker for everything else on the phone; see
-   below. Planned through the home server's existing reverse proxy, kept LAN-only.
+   below. Configured in the private deployment: the home server's existing reverse
+   proxy, with its single-sign-on login in front, so the phone can sync from the gym.
+   Waiting on deploy.
 2. **Open the app on the iPhone in Safari**, served by the sync server, and check that
    sync works against the LAN server.
 3. **Add to Home Screen** and confirm it launches full screen.
@@ -75,7 +77,7 @@ live in the private deployment repo, never here.
 | Distribution (now) | PWA from the sync server, installed to the home screen | Free and works today. Native route parked until a paid developer account |
 | Distribution (later) | Native app via TestFlight | Needs the $99 Apple Developer account; unlocks native Bluetooth and HealthKit |
 | Users | Single user, no accounts | Nothing to authenticate |
-| Network | LAN only, no internet exposure | Big simplification: no auth surface. HTTPS on the LAN is still needed for the service worker |
+| Network | No auth in the app; reached from outside only through the home server's reverse proxy with SSO forward-auth in front | Syncing from the gym needs outside access, and the app itself has no login. The proxy's login gate is the only way in from outside |
 | Server stack | Node 24 + built-in `node:sqlite`, no npm deps | Verified working; one file, one SQLite database, nothing to rot |
 | Design | MacroFactor as reference, **dark only** | Same Stronger By Science people; no light mode is ever used, so none gets built |
 | Code source of truth | The PWA | The native app, when it resumes, wraps it; `SBS-PWA/` stays independently deployable |
@@ -150,7 +152,8 @@ revisiting only if last-write-wins proves wrong in practice.
 
 ## Track 2 — PWA on the iPhone  ← active
 
-- [ ] HTTPS on the sync server, via the existing reverse proxy
+- [ ] HTTPS on the sync server, via the existing reverse proxy behind SSO (configured, not yet deployed)
+- [ ] When the SSO session expires, show "log in again" instead of "offline" (today the redirect just looks like no connection; sets queue safely meanwhile)
 - [ ] Load the PWA from the server in Safari; sync verified on the phone
 - [ ] Add to Home Screen; standalone launch, status bar and icon look right in dark
 - [ ] Offline launch and logging verified on the phone, then a clean push on reconnect
@@ -233,8 +236,9 @@ you want it.
 
 ## Open questions
 
-1. **HTTPS:** route through the existing reverse proxy, kept LAN-only (preferred), or
-   expose it publicly behind an access gate? See *Why HTTPS comes first*.
+1. ~~HTTPS route~~ Decided 2026-12-09: the existing reverse proxy with SSO forward-auth in
+   front, reachable from outside. A temporary LAN-only plain-HTTP port stays until the
+   phone is confirmed working.
 2. **Training maxes.** Still unset. The app needs real numbers before week 1, and SBS
    advises estimating low.
 

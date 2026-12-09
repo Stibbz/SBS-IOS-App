@@ -111,10 +111,12 @@ the user lifts wrong weights.
   Capacitor app, when it resumes, wraps it; it does not fork it.
 - **The sync server is authoritative for data**, not the phone. Browser storage is a
   cache and an offline outbox, nothing more.
-- **LAN only.** No authentication is by design, because nothing is exposed. Do not add
-  internet-facing features without raising it first — it invalidates that assumption.
-  HTTPS on the LAN is still needed (service workers require a secure context); the
-  certificate and key belong in the private deployment, never in this repo.
+- **No authentication in the app.** The server is reached from outside only through the
+  home server's reverse proxy, with an SSO forward-auth login in front (configured in the
+  private deployment, never in this repo). Never expose the server any other way, and
+  don't add internet-facing features that bypass that gate without raising it first.
+  The PWA must cope with that login: an expired session turns API calls into redirects,
+  which the client currently treats as offline.
 - **No dependencies without a reason.** The server uses built-in `node:sqlite` and no npm
   packages. The web app has none at all. Keep that unless something genuinely needs it.
 - **No telemetry, ever.** No analytics, no crash reporting, no remote logging, no
