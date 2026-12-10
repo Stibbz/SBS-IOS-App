@@ -1057,3 +1057,4 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .warmup-row small { color: var(--ink-dim); font-weight: 500; }
 .warmup-row span { font-size: 0.84rem; color: var(--ink-dim); }
 .warmup .card-note { padding: 0 16px 12px; margin: 4px 0 0; }
+.next-extra { font-size: 0.84rem; color: var(--ink-faint); margin: -2px 0 0 48px; }
