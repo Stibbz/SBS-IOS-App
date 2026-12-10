@@ -2685,6 +2685,24 @@ function frequencyItems() {
 }
 
 function setFrequency(v) {
+  if (v === state.config.frequency) return;
+  const logged = Object.values(state.sessions).some((x) =>
+    Object.values(x.lifts || {}).some((e) => e.sets?.some((st) => st.done)));
+  // Sessions are filed by day number, and a lift's history and training max
+  // are read from its day. A new split puts lifts on other days, so logged
+  // weeks would drop out of view (not be deleted) until it is switched back.
+  if (logged) {
+    openConfirmSheet('Change training days mid-cycle?',
+      'Lifts move to different days. Everything logged so far stays saved, but it is filed under the old days, '
+      + 'so your training maxes and history go back to the starting maxes until you switch back. '
+      + 'Best done at the start of a new cycle.',
+      () => applyFrequency(v), 'Change anyway');
+    return;
+  }
+  applyFrequency(v);
+}
+
+function applyFrequency(v) {
   state.config.frequency = v;
   const n = days().length;
   const defaults = { 2: ['Mon', 'Thu'], 3: ['Mon', 'Wed', 'Fri'], 4: ['Mon', 'Tue', 'Thu', 'Fri'], 5: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], 6: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] };
@@ -2696,6 +2714,19 @@ function setFrequency(v) {
 
 function setUnits(v) {
   if (v === state.profile.units) return;
+  if (isConfigured()) {
+    // Numbers are stored as typed, without a unit, so switching only relabels
+    // them. Say so rather than quietly turning a 100 kg max into 100 lb.
+    openConfirmSheet(`Switch to ${v}?`,
+      `Training maxes and logged weights keep their numbers and are just relabelled ${v}. `
+      + 'Re-enter your starting maxes in the new unit afterwards. Bar, plates and rounding reset to the usual for ' + v + '.',
+      () => applyUnits(v), `Switch to ${v}`);
+    return;
+  }
+  applyUnits(v);
+}
+
+function applyUnits(v) {
   state.profile.units = v;
   state.profile.rounding = v === 'kg' ? 2.5 : 5;
   state.profile.barWeight = v === 'kg' ? 20 : 45;
