@@ -1044,3 +1044,16 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .pick .avatar { flex: 0 0 auto; }
 .pick .avatar span { flex: none; }
 .pick .grow { font-size: 1.02rem; }
+
+.warmup { padding: 0; }
+.warmup-head { width: 100%; display: flex; align-items: center; gap: 10px; padding: 14px 16px; text-align: left; }
+.warmup-head .grow { flex: 1; min-width: 0; }
+.warmup-head b { display: block; font-weight: 600; }
+.warmup-head .grow span { display: block; font-size: 0.86rem; color: var(--ink-dim); }
+.chev.up svg { transform: rotate(180deg); }
+.warmup-list { padding: 0 16px; }
+.warmup-row { display: flex; justify-content: space-between; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--line); }
+.warmup-row b { font-size: 1.05rem; }
+.warmup-row small { color: var(--ink-dim); font-weight: 500; }
+.warmup-row span { font-size: 0.84rem; color: var(--ink-dim); }
+.warmup .card-note { padding: 0 16px 12px; margin: 4px 0 0; }
