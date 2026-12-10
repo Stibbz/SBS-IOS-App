@@ -437,6 +437,7 @@ async function measureReadiness(onProgress) {
    ========================================================================== */
 
 let view = 'home';
+let updateReady = false;   // a new app version is installed and waiting for a reload
 let activeDay = 0;
 let viewWeek = null;
 
@@ -589,6 +590,12 @@ function header(root, { eyebrow, title, sub, weekPicker }) {
     bar.appendChild(wk);
   }
   bar.appendChild(el('span', 'spacer'));
+  if (updateReady) {
+    const up = btn('sync-pill update', null, () => location.reload());
+    up.innerHTML = '<i></i>Update';
+    up.setAttribute('aria-label', 'New version ready, reload');
+    bar.appendChild(up);
+  }
   bar.appendChild(syncPillButton());
   bar.appendChild(hrButton());
   const chip = personChip();
@@ -3499,6 +3506,14 @@ async function boot() {
   // Service workers are unavailable inside the Claude artifact frame; this is
   // intentionally best-effort so the same files work in both places.
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    // A new version takes over as soon as it has downloaded. Offer a reload
+    // rather than forcing one: a rest timer would not survive it.
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || updateReady) return;
+      updateReady = true;
+      if (!$('#sheet').classList.contains('open')) render();
+    });
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 }
