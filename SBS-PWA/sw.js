@@ -8,8 +8,8 @@
    return yesterday's documents.
    ========================================================================= */
 
-// v3 purged stale API responses; v4 shipped sign-in handling; v5 the redesign.
-const CACHE = 'sbs-hypertrophy-v5';
+// v3 purged stale API responses; v4 shipped sign-in handling; v5 the redesign; v6 the bundled font and exercise pages.
+const CACHE = 'sbs-hypertrophy-v6';
 const SHELL = [
   './',
   './index.html',
@@ -22,7 +22,8 @@ const SHELL = [
   './icon-192.png',
   './icon-512.png',
   './icon-maskable.png',
-  './apple-touch-icon.png'
+  './apple-touch-icon.png',
+  './fonts/dm-sans.woff2'
 ];
 
 self.addEventListener('install', (event) => {

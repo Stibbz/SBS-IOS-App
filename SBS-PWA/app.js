@@ -471,6 +471,9 @@ const ICONS = {
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>'
 };
 
@@ -492,6 +495,7 @@ function render() {
   $('#nav').classList.remove('hidden');
 
   if (view === 'today') renderToday(root);
+  else if (view === 'exercise') renderExercisePage(root);
   else if (view === 'program') renderProgram(root);
   else if (view === 'progress') renderProgress(root);
   else if (view === 'settings') renderSettings(root);
@@ -506,13 +510,23 @@ function renderNav() {
   const items = [
     ['today', 'Workout', ICONS.today],
     ['program', 'Program', ICONS.program],
+    ['go', null, null],
     ['progress', 'Progress', ICONS.progress],
     ['settings', 'Settings', ICONS.settings]
   ];
   for (const [id, label, icon] of items) {
+    if (id === 'go') {
+      // Centre button: straight to the next set of today's workout.
+      const go = btn('nav-go', null, continueWorkout);
+      go.innerHTML = ICONS.play;
+      go.setAttribute('aria-label', 'Continue workout');
+      nav.appendChild(go);
+      continue;
+    }
     const b = btn(null, null, () => { view = id; primeAudio(); render(); window.scrollTo(0, 0); });
     b.innerHTML = icon + `<span>${label}</span>`;
-    b.setAttribute('aria-current', view === id ? 'page' : 'false');
+    const here = view === id || (id === 'today' && view === 'exercise');
+    b.setAttribute('aria-current', here ? 'page' : 'false');
     nav.appendChild(b);
   }
 }
@@ -528,8 +542,31 @@ function weekLabel(w) {
   return E.isDeloadWeek(w) ? `Block ${block} · Deload` : `Block ${block}`;
 }
 
-/** Top row: week picker, sync state, strap; then the screen's big title. */
-function header(root, { title, sub, weekPicker }) {
+function syncPillButton() {
+  // Sync state is worth seeing without going looking for it: a session logged
+  // with no signal should visibly still be waiting to go up.
+  const sum = syncSummary();
+  const pill = btn(`sync-pill ${sum.cls}`, null, () => {
+    if (store.status().needsSignIn) { signIn(); return; }
+    if (store.status().configured) store.sync().then(afterRemoteChange).catch(() => {});
+    view = 'settings';
+    render();
+  });
+  pill.innerHTML = `<i></i>${esc(sum.text)}`;
+  pill.setAttribute('aria-label', `Sync: ${sum.text}`);
+  return pill;
+}
+
+function hrButton() {
+  const b = btn('round-btn', null, openHrSheet);
+  b.innerHTML = ICONS.heart;
+  if (hr.connected) b.classList.add('hr-on');
+  b.setAttribute('aria-label', 'Heart-rate strap');
+  return b;
+}
+
+/** Top row: week picker, sync state, strap; then eyebrow and the big title. */
+function header(root, { eyebrow, title, sub, weekPicker }) {
   const bar = el('div', 'topbar');
   if (weekPicker) {
     const w = currentWeek();
@@ -537,31 +574,14 @@ function header(root, { title, sub, weekPicker }) {
     wk.innerHTML = chevron(`Week ${w}`);
     wk.setAttribute('aria-label', `Week ${w}, change week`);
     bar.appendChild(wk);
-    bar.appendChild(el('span', 'topbar-note', weekLabel(w) + rampNote(w)));
   }
   bar.appendChild(el('span', 'spacer'));
-
-  // Sync state is worth seeing without going looking for it: a session logged
-  // with no signal should visibly still be waiting to go up.
-  const sum = syncSummary();
-  const syncPill = btn(`sync-pill ${sum.cls}`, null, () => {
-    if (store.status().needsSignIn) { signIn(); return; }
-    if (store.status().configured) store.sync().then(afterRemoteChange).catch(() => {});
-    view = 'settings';
-    render();
-  });
-  syncPill.innerHTML = `<i></i>${esc(sum.text)}`;
-  syncPill.setAttribute('aria-label', `Sync: ${sum.text}`);
-  bar.appendChild(syncPill);
-
-  const hrBtn = btn('round-btn', null, openHrSheet);
-  hrBtn.innerHTML = ICONS.heart;
-  if (hr.connected) hrBtn.classList.add('hr-on');
-  hrBtn.setAttribute('aria-label', 'Heart-rate strap');
-  bar.appendChild(hrBtn);
+  bar.appendChild(syncPillButton());
+  bar.appendChild(hrButton());
   root.appendChild(bar);
 
   const head = el('div', 'page-head');
+  if (eyebrow) head.appendChild(el('div', 'page-eyebrow', eyebrow));
   head.appendChild(el('h1', null, title));
   if (sub) head.appendChild(el('div', 'page-sub', sub));
   root.appendChild(head);
@@ -594,24 +614,93 @@ function openWeekPicker() {
 
 /* ---------- Workout ------------------------------------------------------ */
 
+/* Each lift family gets one colour, used for its avatar, its current-set
+   highlight and its charts, so a lift reads the same everywhere. */
+const LIFT_COLOR = {
+  squat: 'coral', squatAux1: 'coral', squatAux2: 'coral',
+  bench: 'blue', benchAux1: 'blue', benchAux2: 'blue',
+  deadlift: 'green', deadliftAux: 'green',
+  ohp: 'yellow', ohpAux: 'yellow'
+};
+
+let activeItem = null;   // key of the exercise page that is open, e.g. 'lift:squat'
+
+function initials(name) {
+  const words = String(name || '?').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
+}
+
+function avatar(name, color, pct, size) {
+  const a = el('span', `avatar c-${color}${size ? ` ${size}` : ''}`);
+  a.style.setProperty('--p', String(Math.max(0, Math.min(1, pct || 0))));
+  a.appendChild(el('span', null, initials(name)));
+  a.setAttribute('aria-hidden', 'true');
+  return a;
+}
+
+/** Everything on a training day, in order: programmed lifts, upper back, accessories. */
+function dayItems(week, dayIndex) {
+  const session = ensureSession(week, dayIndex);
+  if (!session.upperBack) session.upperBack = { name: '', sets: [] };
+  const items = days()[dayIndex].lifts.map((liftId) => {
+    const entry = ensureLiftEntry(week, dayIndex, liftId);
+    const total = setCountFor(liftId, week);
+    const done = entry.sets.slice(0, total).filter((s) => s.done).length;
+    return { key: `lift:${liftId}`, kind: 'lift', liftId, name: state.config.lifts[liftId]?.name || liftId, color: LIFT_COLOR[liftId] || 'blue', done, total };
+  });
+  const ub = session.upperBack;
+  items.push({
+    key: 'ub', kind: 'ub', name: ub.name || 'Upper back', color: 'purple', holder: ub, optional: !ub.name,
+    done: ub.sets.filter((s) => s.done).length, total: ub.name ? ub.sets.length : 0
+  });
+  session.accessories.forEach((acc, i) => {
+    items.push({
+      key: `acc:${i}`, kind: 'acc', index: i, name: acc.name || 'Accessory', color: 'teal', holder: acc,
+      done: acc.sets.filter((s) => s.done).length, total: acc.sets.length
+    });
+  });
+  return items;
+}
+
+/** The exercise to go to next: the first one with sets left, skipping an unchosen upper back. */
+function nextItem(items) {
+  return items.find((it) => !it.optional && it.done < it.total) || null;
+}
+
+function openItem(key) {
+  activeItem = key;
+  view = 'exercise';
+  render();
+  window.scrollTo(0, 0);
+}
+
+function continueWorkout() {
+  primeAudio();
+  const items = dayItems(currentWeek(), activeDay);
+  const next = nextItem(items);
+  if (next) openItem(next.key);
+  else { view = 'today'; render(); window.scrollTo(0, 0); }
+}
+
 function renderToday(root) {
   const week = currentWeek();
   if (activeDay >= days().length) activeDay = 0;
   const day = days()[activeDay];
-  const names = day.lifts.map((id) => state.config.lifts[id]?.name).filter(Boolean);
+  const items = dayItems(week, activeDay);
+  const session = ensureSession(week, activeDay);
+
   header(root, {
+    eyebrow: `${state.config.schedule[activeDay] ? `${state.config.schedule[activeDay]} · ` : ''}${weekLabel(week)}${rampNote(week)}`,
     title: day.name,
-    sub: [state.config.schedule[activeDay], names.join(', ')].filter(Boolean).join(' · '),
     weekPicker: true
   });
 
   // Day switcher
-  const seg = el('div', 'segmented');
+  const seg = el('div', 'pill-toggle');
   days().forEach((d, i) => {
-    const sched = state.config.schedule[i];
-    const b = btn(null, null, () => { activeDay = i; render(); window.scrollTo(0, 0); });
-    b.innerHTML = `${esc(d.name)}${isDayComplete(week, i) ? ` <span class="ok">${ICONS.check}</span>` : ''}`
-      + (sched ? `<small>${esc(sched)}</small>` : '');
+    const b = btn(null, null, () => { activeDay = i; render(); });
+    b.innerHTML = `${esc(d.name)}${isDayComplete(week, i) ? ` <span class="ok">${ICONS.check}</span>` : ''}`;
     b.setAttribute('aria-pressed', i === activeDay ? 'true' : 'false');
     seg.appendChild(b);
   });
@@ -627,22 +716,107 @@ function renderToday(root) {
   // The strap bar only earns its space when a strap can actually connect.
   if (hr.connected || H.bluetoothAvailability().usable) renderHrBar(root);
 
-  root.appendChild(renderSummary(week, activeDay));
+  root.appendChild(renderSessionCard(week, activeDay, items));
 
-  // The first set not yet ticked gets a highlight: where you are in the session.
-  let nextFound = false;
-  for (const liftId of day.lifts) {
-    const card = renderExercise(week, activeDay, liftId, () => {
-      if (nextFound) return false;
-      nextFound = true;
-      return true;
-    });
-    root.appendChild(card);
+  root.appendChild(el('h2', 'section-title', 'Exercises'));
+  const list = el('section', 'card list');
+  for (const it of items) list.appendChild(itemRow(week, it));
+  const add = btn('list-row add', null, () => openAccessoryNameSheet('', (name) => {
+    session.accessories.push({ name, sets: carryForward(week, activeDay, 'accessory', name, 3) });
+    save();
+    openItem(`acc:${session.accessories.length - 1}`);
+  }));
+  add.innerHTML = `<span class="avatar ghost">${ICONS.plus}</span><span class="grow"><b>Add accessory</b></span>`;
+  list.appendChild(add);
+  root.appendChild(list);
+
+  // One big call to action: start, carry on, or wrap up.
+  const next = nextItem(items);
+  const started = items.some((it) => it.done > 0);
+  let cta;
+  if (session.finishedAt) {
+    cta = btn('btn cta done', 'Session finished ✓', () => toggleFinish(week, activeDay));
+  } else if (next) {
+    cta = btn('btn cta', null, () => openItem(next.key));
+    cta.innerHTML = `${ICONS.play}<span>${started ? `Continue · ${esc(next.name)}` : 'Start workout'}</span>`;
+  } else {
+    cta = btn('btn cta', 'Finish session', () => toggleFinish(week, activeDay));
   }
+  root.appendChild(cta);
 
-  root.appendChild(renderUpperBack(week, activeDay));
-  root.appendChild(renderAccessories(week, activeDay));
-  root.appendChild(renderSessionFooter(week, activeDay));
+  const notesCard = el('section', 'card');
+  notesCard.appendChild(el('h2', 'card-title', 'Notes'));
+  const notes = el('textarea', 'text-input');
+  notes.placeholder = 'How did it go?';
+  notes.rows = 2;
+  notes.value = session.notes || '';
+  notes.onchange = () => { session.notes = notes.value; save(); };
+  notesCard.appendChild(notes);
+  if (next && !session.finishedAt) {
+    notesCard.appendChild(btn('btn ghost block', 'Finish session early', () => toggleFinish(week, activeDay)));
+  }
+  root.appendChild(notesCard);
+}
+
+function toggleFinish(week, dayIndex) {
+  const session = ensureSession(week, dayIndex);
+  session.finishedAt = session.finishedAt ? null : Date.now();
+  if (session.finishedAt) {
+    captureSessionHr(week, dayIndex);
+    stopRest();
+  }
+  save();
+  render();
+}
+
+function itemRow(week, it) {
+  const row = btn(`list-row${it.done && it.done >= it.total ? ' is-done' : ''}`, null, () => openItem(it.key));
+  row.appendChild(avatar(it.name, it.color, it.total ? it.done / it.total : 0));
+  const text = el('span', 'grow');
+  let sub;
+  if (it.kind === 'lift') {
+    const plan = liftPlan(it.liftId, week);
+    const normal = plan.deload ? plan.sets.length : plan.sets.length - 1;
+    sub = `${fmtWeight(plan.weight)} · ${normal} × ${plan.normalReps}${plan.deload ? '' : ` + ${plan.effectiveRepOut}+`}`;
+  } else if (it.kind === 'ub') {
+    sub = it.optional ? 'Pick a row or pull-up' : `${it.total} sets · beat last time`;
+  } else {
+    sub = `${it.total} sets · accessory`;
+  }
+  text.innerHTML = `<b>${esc(it.optional ? 'Upper back' : it.name)}</b><span>${esc(sub)}</span>`;
+  row.appendChild(text);
+  if (it.total) row.appendChild(el('span', 'list-count', `${it.done}/${it.total}`));
+  const chev = el('span', 'list-chev');
+  chev.innerHTML = ICONS.next;
+  row.appendChild(chev);
+  return row;
+}
+
+/** Session at a glance: one bar per exercise, MacroFactor-style, plus totals. */
+function renderSessionCard(week, dayIndex, items) {
+  const stats = summariseSession(week, dayIndex);
+  const counted = items.filter((it) => it.total);
+  const total = Math.max(counted.reduce((a, it) => a + it.total, 0), stats.setsDone);
+
+  const card = el('section', 'card session-card');
+  const bars = el('div', 'bars');
+  for (const it of counted) {
+    const col = btn(`bar c-${it.color}`, null, () => openItem(it.key));
+    col.style.setProperty('--p', String(it.total ? it.done / it.total : 0));
+    col.innerHTML = `<span class="bar-track"><i></i></span><small>${esc(initials(it.name))}</small>`;
+    col.setAttribute('aria-label', `${it.name}: ${it.done} of ${it.total} sets`);
+    bars.appendChild(col);
+  }
+  card.appendChild(bars);
+
+  const vol = stats.volume >= 10000 ? `${(stats.volume / 1000).toFixed(1)}<small> t</small>` : `${Math.round(stats.volume)}<small> ${esc(state.profile.units)}</small>`;
+  const nums = el('div', 'session-nums');
+  nums.innerHTML =
+    `<div><b>${stats.setsDone}<small> / ${total}</small></b><span>Sets</span></div>`
+    + `<div><b>${vol}</b><span>Volume</span></div>`
+    + `<div><b>${stats.duration}</b><span>Time</span></div>`;
+  card.appendChild(nums);
+  return card;
 }
 
 function isDayComplete(week, dayIndex) {
@@ -657,107 +831,135 @@ function isDayComplete(week, dayIndex) {
   });
 }
 
-function renderSummary(week, dayIndex) {
-  const stats = summariseSession(week, dayIndex);
-  let planned = 0;
-  for (const liftId of days()[dayIndex].lifts) planned += setCountFor(liftId, week);
-  const session = state.sessions[sessionKey(week, dayIndex)];
-  planned += session?.upperBack?.name ? session.upperBack.sets.length : 0;
-  for (const acc of session?.accessories || []) planned += acc.sets.length;
-  const total = Math.max(planned, stats.setsDone);
-  const pct = total ? stats.setsDone / total : 0;
+/* ---------- Exercise page ------------------------------------------------ */
 
-  const card = el('div', 'card summary');
-  const ring = el('div', 'ring');
-  ring.style.setProperty('--p', String(pct));
-  ring.innerHTML = `<span>${Math.round(pct * 100)}%</span>`;
-  ring.setAttribute('role', 'img');
-  ring.setAttribute('aria-label', `${stats.setsDone} of ${total} sets done`);
-  card.appendChild(ring);
-  const grid = el('div', 'stat-grid');
-  const vol = stats.volume >= 10000 ? `${(stats.volume / 1000).toFixed(1)}<small> t</small>` : `${Math.round(stats.volume)}<small> ${state.profile.units}</small>`;
-  grid.innerHTML =
-    `<div><b>${stats.setsDone}<small>/${total}</small></b><span>Sets</span></div>`
-    + `<div><b>${vol}</b><span>Volume</span></div>`
-    + `<div><b>${stats.duration}</b><span>Time</span></div>`;
-  card.appendChild(grid);
-  return card;
+function renderExercisePage(root) {
+  const week = currentWeek();
+  const items = dayItems(week, activeDay);
+  const idx = items.findIndex((it) => it.key === activeItem);
+  if (idx < 0) { view = 'today'; renderToday(root); return; }
+  const it = items[idx];
+
+  // Top bar: back to the day, sync, strap
+  const bar = el('div', 'topbar');
+  const back = btn('round-btn', null, () => { view = 'today'; render(); window.scrollTo(0, 0); });
+  back.innerHTML = ICONS.back;
+  back.setAttribute('aria-label', 'Back to the day');
+  bar.appendChild(back);
+  bar.appendChild(el('span', 'topbar-note', `${days()[activeDay].name} · ${idx + 1} of ${items.length}`));
+  bar.appendChild(el('span', 'spacer'));
+  bar.appendChild(syncPillButton());
+  bar.appendChild(hrButton());
+  root.appendChild(bar);
+
+  const hero = el('div', 'ex-hero');
+  hero.appendChild(avatar(it.name, it.color, it.total ? it.done / it.total : 0, 'big'));
+  const title = el('div', 'ex-hero-text');
+  title.appendChild(el('h1', null, it.optional ? 'Upper back' : it.name));
+  root.appendChild(hero);
+  hero.appendChild(title);
+
+  if (it.kind === 'lift') renderLiftPage(root, title, week, it);
+  else renderFreePage(root, title, week, it);
+
+  // Step through the day without going back to the list.
+  const nav = el('div', 'ex-nav');
+  const prev = items[idx - 1];
+  const nextUp = items.slice(idx + 1).find((x) => !x.optional) || items[idx + 1];
+  if (prev) {
+    const p = btn('btn ghost', null, () => openItem(prev.key));
+    p.innerHTML = `${ICONS.back}<span>${esc(prev.optional ? 'Upper back' : prev.name)}</span>`;
+    nav.appendChild(p);
+  }
+  if (nextUp) {
+    const finished = it.total > 0 && it.done >= it.total;
+    const n = btn(`btn ${finished ? 'cta' : 'ghost'}`, null, () => openItem(nextUp.key));
+    n.innerHTML = `<span>${esc(nextUp.optional ? 'Upper back' : nextUp.name)}</span>${ICONS.next}`;
+    nav.appendChild(n);
+  } else {
+    nav.appendChild(btn('btn cta', 'Back to the day', () => { view = 'today'; render(); window.scrollTo(0, 0); }));
+  }
+  root.appendChild(nav);
 }
 
-function renderExercise(week, dayIndex, liftId, claimNext) {
+function renderLiftPage(root, title, week, it) {
+  const { liftId } = it;
   const plan = liftPlan(liftId, week);
-  const entry = ensureLiftEntry(week, dayIndex, liftId);
-  const card = el('section', 'card exercise');
+  const entry = ensureLiftEntry(week, activeDay, liftId);
+  title.appendChild(el('div', 'page-sub',
+    `${plan.isAux ? 'Auxiliary' : 'Main lift'} · TM ${fmtWeight(trainingMax(liftId, week))} · ${Math.round(plan.intensity * 1000) / 10}%`));
 
-  // Head
-  const head = el('div', 'ex-head');
-  const title = el('div', 'ex-title');
-  const h = el('h2', null, plan.liftName);
-  title.appendChild(h);
-  title.appendChild(el('span', `tag ${plan.isAux ? 'aux' : 'main'}`, plan.isAux ? 'AUX' : 'MAIN'));
-  head.appendChild(title);
-  const normalCount = plan.deload ? plan.sets.length : plan.sets.length - 1;
-  const scheme = plan.deload
-    ? `${plan.sets.length} × ${plan.normalReps}`
-    : `${normalCount} × ${plan.normalReps} + ${plan.effectiveRepOut}+`;
-  head.appendChild(el('div', 'ex-meta',
-    `TM ${fmtWeight(trainingMax(liftId, week))} · ${Math.round(plan.intensity * 1000) / 10}% · ${scheme}`));
-  card.appendChild(head);
+  // Tools
+  const tools = el('div', 'chip-row');
+  const setsBtn = btn('chip-btn', null, () => openSetCountPicker(week, activeDay, liftId));
+  setsBtn.innerHTML = chevron(`${setCountFor(liftId, week)} sets`);
+  tools.appendChild(setsBtn);
+  tools.appendChild(btn(`chip-btn${entry.single8 ? ' on' : ''}`,
+    entry.single8 ? `Single ${fmtWeight(entry.single8)}` : 'Single @8',
+    () => openSingleSheet(week, activeDay, liftId)));
+  tools.appendChild(btn(`chip-btn${entry.notes ? ' on' : ''}`, entry.notes ? 'Note •' : 'Note',
+    () => openNoteSheet(week, activeDay, liftId)));
+  root.appendChild(tools);
 
   if (!plan.deload) {
     const hint = el('div', 'ex-hint');
     hint.innerHTML = plan.cap
-      ? `<b>Last set:</b> stop ${plan.cap} short of failure. Hit ${plan.effectiveRepOut} to hold your TM, beat it to raise it.`
-      : `<b>Last set:</b> to failure. Hit ${plan.effectiveRepOut} to hold your TM, beat it to raise it.`;
-    card.appendChild(hint);
+      ? `<b>Last set:</b> stop ${plan.cap} short of failure. ${plan.effectiveRepOut} holds your TM, more raises it.`
+      : `<b>Last set:</b> to failure. ${plan.effectiveRepOut} holds your TM, more raises it.`;
+    root.appendChild(hint);
   }
+  if (entry.notes) root.appendChild(el('div', 'ex-note', entry.notes));
 
-  // Tools: set count, plates, single, note
-  const tools = el('div', 'chip-row');
-  const setsBtn = btn('chip-btn', null, () => openSetCountPicker(week, dayIndex, liftId));
-  setsBtn.innerHTML = chevron(`${setCountFor(liftId, week)} sets`);
-  tools.appendChild(setsBtn);
-  tools.appendChild(btn('chip-btn', 'Plates', () => openPlateSheet(plan.weight, plan.liftName)));
-  const single = btn(`chip-btn${entry.single8 ? ' on' : ''}`,
-    entry.single8 ? `Single ${fmtWeight(entry.single8)}` : 'Single @8',
-    () => openSingleSheet(week, dayIndex, liftId));
-  tools.appendChild(single);
-  tools.appendChild(btn(`chip-btn${entry.notes ? ' on' : ''}`, entry.notes ? 'Note •' : 'Note',
-    () => openNoteSheet(week, dayIndex, liftId)));
-  card.appendChild(tools);
-
-  if (entry.notes) card.appendChild(el('div', 'ex-note', entry.notes));
-
-  // Sets table
-  const table = el('div', 'sets');
-  table.appendChild(setHeader());
+  const list = el('section', `sets-list c-${it.color}`);
+  let nextClaimed = false;
+  const claim = () => { if (nextClaimed) return false; nextClaimed = true; return true; };
   plan.sets.forEach((prescribed, i) => {
-    table.appendChild(renderSetRow({ week, dayIndex, liftId, entry, prescribed, index: i, plan, claimNext }));
+    list.appendChild(liftSetRow({ week, dayIndex: activeDay, liftId, entry, prescribed, index: i, plan }, claim));
   });
-  // Extra sets beyond the prescription (the workbook lets you add sets).
   entry.sets.slice(plan.sets.length).forEach((_, j) => {
     const i = plan.sets.length + j;
-    table.appendChild(renderSetRow({
-      week, dayIndex, liftId, entry, index: i, plan, claimNext,
+    list.appendChild(liftSetRow({
+      week, dayIndex: activeDay, liftId, entry, index: i, plan,
       prescribed: { index: i + 1, kind: 'extra', weight: plan.weight, targetReps: plan.normalReps }
-    }));
+    }, claim));
   });
-  card.appendChild(table);
+  root.appendChild(list);
 
-  const add = btn('add-row', null, () => {
+  const add = btn('add-pill', null, () => {
     entry.sets.push({ weight: null, reps: null, done: false, at: null });
     save();
     render();
   });
-  add.innerHTML = `${ICONS.plus} Add set`;
-  card.appendChild(add);
-  return card;
+  add.innerHTML = `Add set ${ICONS.plus}`;
+  root.appendChild(add);
+
+  const prev = previousPerformance(liftId, week);
+  if (prev) {
+    const card = el('section', 'card mini-stat');
+    const adj = E.trainingMaxAdjustment(prev.reps, prev.target);
+    card.innerHTML = `<span class="eyebrow">Week ${prev.week} last set</span>`
+      + `<b>${prev.reps} × ${esc(fmtWeight(prev.weight))}</b>`
+      + `<span class="delta ${adj.factor > 0 ? 'up' : adj.factor < 0 ? 'down' : 'flat'}">${adj.factor > 0 ? '+' : ''}${(adj.factor * 100).toFixed(1)}% TM</span>`
+      + `<span class="muted">target was ${prev.target}</span>`;
+    root.appendChild(card);
+  }
 }
 
-function setHeader() {
-  const head = el('div', 'set-head');
-  head.innerHTML = `<span>Set</span><span>Previous</span><span>${esc(state.profile.units)}</span><span>Reps</span><span></span>`;
-  return head;
+function previousPerformance(liftId, week) {
+  for (let w = week - 1; w >= 1; w--) {
+    const result = repOutResult(liftId, w);
+    if (result) {
+      const plan = E.prescribe({
+        trainingMax: trainingMax(liftId, w),
+        week: w,
+        isAux: !E.isMainLift(liftId),
+        sets: setCountFor(liftId, w),
+        rounding: state.profile.rounding
+      });
+      return { week: w, weight: plan.weight, reps: result.reps, target: result.effectiveTarget };
+    }
+  }
+  return null;
 }
 
 /** The same set of the same lift in the most recent earlier week it was done. */
@@ -770,50 +972,99 @@ function previousSet(liftId, week, index) {
   return null;
 }
 
-function renderSetRow(o) {
+/**
+ * One set, Liftin-style: the circle on the left is the tick (it shows the
+ * rep target, or the reps done), the big line is reps × weight, and the bar
+ * on the right shows how to load it. Tapping the text opens the editor.
+ */
+function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, platesFor }) {
+  const row = el('div', 'set');
+  if (st) row.classList.add(`is-${st}`);
+  if (repOut) row.classList.add('is-repout');
+
+  const circle = btn('set-circle', null, onTick);
+  circle.textContent = reps.circle;
+  circle.setAttribute('aria-label', st === 'done' ? `${label} done, tap to undo` : `Log ${label.toLowerCase()}`);
+  row.appendChild(circle);
+
+  const body = btn('set-body', null, onEdit);
+  body.innerHTML = `<span class="set-label">${esc(label)}</span>`
+    + `<span class="set-main"><b>${esc(reps.text)}</b><i>×</i><b>${esc(weight)}</b><small>${esc(state.profile.units)}</small></span>`
+    + (sub ? `<span class="set-sub">${esc(sub)}</span>` : '');
+  body.setAttribute('aria-label', `${label}: ${reps.text} reps at ${weight} ${state.profile.units}. Edit`);
+  row.appendChild(body);
+
+  if (platesFor != null) row.appendChild(barbellGraphic(platesFor));
+  return row;
+}
+
+function liftSetRow(o, claim) {
   const { entry, prescribed, index, plan, liftId, week } = o;
   const logged = entry.sets[index] || (entry.sets[index] = { weight: null, reps: null, done: false, at: null });
   const isRepOut = prescribed.kind === 'repout';
-  const row = el('div', 'set-row');
-  if (isRepOut) row.classList.add('is-repout');
-  if (logged.done) row.classList.add('is-done');
-  else if (o.claimNext()) row.classList.add('is-next');
-
-  const no = el('span', 'set-no', prescribed.kind === 'extra' ? '+' : String(prescribed.index));
-  if (isRepOut) no.title = 'Last set';
-  row.appendChild(no);
-
-  const prev = previousSet(liftId, week, index);
-  row.appendChild(el('span', 'set-prev', prev ? `${fmtNum(prev.weight)} × ${prev.reps}` : '—'));
-
+  const weight = logged.weight ?? prescribed.weight;
   const target = isRepOut ? `${prescribed.targetReps}+` : String(prescribed.targetReps ?? '—');
-  const wVal = btn('val', fmtNum(logged.weight ?? prescribed.weight), () => openLiftSetSheet(o));
-  const rVal = btn('val', logged.reps != null ? String(logged.reps) : target, () => openLiftSetSheet(o));
-  if (logged.weight == null) wVal.classList.add('planned');
-  if (logged.reps == null) rVal.classList.add('planned');
-  wVal.setAttribute('aria-label', `Set ${prescribed.index} weight`);
-  rVal.setAttribute('aria-label', `Set ${prescribed.index} reps`);
-  row.appendChild(wVal);
-  row.appendChild(rVal);
+  const repsText = logged.reps != null ? String(logged.reps) : target;
+  const st = logged.done ? 'done' : (claim() ? 'next' : null);
 
-  const tick = btn('tick', null, () => {
-    primeAudio();
-    if (logged.done) {
-      logged.done = false;
-      save();
-      invalidateTm();
-      render();
-      return;
+  const perSide = (weight - state.profile.barWeight) / 2;
+  const prev = previousSet(liftId, week, index);
+  const subParts = [];
+  if (perSide > 0) subParts.push(`${fmtNum(perSide)} ${state.profile.units} / side`);
+  if (prev) subParts.push(`last ${prev.reps} × ${fmtNum(prev.weight)}`);
+
+  return setRow({
+    label: isRepOut ? 'Last set' : prescribed.kind === 'extra' ? 'Extra set' : `Set ${prescribed.index}`,
+    reps: { circle: logged.done ? String(logged.reps ?? '✓') : target, text: repsText },
+    weight: fmtNum(weight),
+    sub: subParts.join(' · '),
+    state: st,
+    repOut: isRepOut,
+    platesFor: weight,
+    onEdit: () => openLiftSetSheet(o),
+    onTick: () => {
+      primeAudio();
+      if (logged.done) {
+        logged.done = false;
+        save();
+        invalidateTm();
+        render();
+        return;
+      }
+      // The last set's reps move the training max, so they are never guessed:
+      // ticking it asks for the count instead of assuming the target.
+      if (isRepOut && logged.reps == null) { openLiftSetSheet(o); return; }
+      completeLiftSet(o, weight, logged.reps ?? prescribed.targetReps ?? null);
     }
-    // The last set's reps move the training max, so they are never guessed:
-    // ticking it asks for the count instead of assuming the target.
-    if (isRepOut && logged.reps == null) { openLiftSetSheet(o); return; }
-    completeLiftSet(o, logged.weight ?? prescribed.weight, logged.reps ?? prescribed.targetReps ?? null);
   });
-  tick.innerHTML = ICONS.check;
-  tick.setAttribute('aria-label', logged.done ? `Set ${prescribed.index} done, tap to undo` : `Log set ${prescribed.index}`);
-  row.appendChild(tick);
-  return row;
+}
+
+/** Bar, collar and plates for one side, coloured by plate size. */
+function barbellGraphic(weight) {
+  const wrap = el('div', 'barbell');
+  wrap.setAttribute('aria-hidden', 'true');
+  const res = E.platesFor(weight, state.profile.barWeight, state.profile.plates);
+  const kg = state.profile.units === 'kg';
+  const style = (p) => {
+    const k = kg ? p : ({ 45: 20, 35: 15, 25: 10, 10: 5, 5: 2.5, 2.5: 1.25 }[p] ?? 1.25);
+    return {
+      25: ['#e5484d', 54], 20: ['#3e7bfa', 54], 15: ['#f5c451', 48], 10: ['#45c486', 42],
+      5: ['#ececec', 32], 2.5: ['#5a5a5f', 26], 1.25: ['#b8b8bc', 22], 0.5: ['#8a8a90', 18]
+    }[k] || ['#8a8a90', 18];
+  };
+  let x = 12;
+  let plates = '';
+  for (const p of res.plates.slice(0, 8)) {
+    const [fill, h] = style(p);
+    const w = p >= (kg ? 10 : 25) ? 7 : 5;
+    plates += `<rect x="${x}" y="${30 - h / 2}" width="${w}" height="${h}" rx="1.5" fill="${fill}"/>`;
+    x += w + 1.5;
+  }
+  wrap.innerHTML = `<svg viewBox="0 0 90 60" width="90" height="60">`
+    + `<rect x="0" y="27" width="90" height="6" rx="3" fill="#4a4a4f"/>`
+    + `<rect x="7" y="22" width="4" height="16" rx="1" fill="#6a6a70"/>`
+    + plates + '</svg>';
+  return wrap;
 }
 
 function completeLiftSet(o, weight, reps) {
@@ -852,7 +1103,7 @@ function openLiftSetSheet(o) {
       ? (plan.cap
         ? `Stop ${plan.cap} short of failure, target ${prescribed.targetReps}+`
         : `To failure, target ${prescribed.targetReps}+`)
-      : `Plan ${fmtWeight(prescribed.weight)} × ${prescribed.targetReps ?? '—'}`,
+      : `Plan ${prescribed.targetReps ?? '—'} × ${fmtWeight(prescribed.weight)}`,
     weight: logged.weight ?? prescribed.weight,
     step,
     chips: [
@@ -900,7 +1151,7 @@ function openSetCountPicker(week, dayIndex, liftId) {
   for (let n = 2; n <= 8; n++) {
     items.push({ value: n, label: `${n} sets`, sub: n === base ? 'Program default' : `${n - 1} normal + last set` });
   }
-  pickerSheet(`${state.config.lifts[liftId].name} · sets`, items, current, (n) => {
+  pickerSheet(`${state.config.lifts[liftId].name} sets`, items, current, (n) => {
     entry.setCount = n === base ? null : n;
     // Drop empty, unticked rows past the new count; logged ones stay as extras.
     while (entry.sets.length > n) {
@@ -917,83 +1168,92 @@ function openSetCountPicker(week, dayIndex, liftId) {
 
 /* ---------- Upper back + accessories ------------------------------------ */
 
-function renderUpperBack(week, dayIndex) {
-  const session = ensureSession(week, dayIndex);
-  if (!session.upperBack) session.upperBack = { name: '', sets: [] };
-  const ub = session.upperBack;
+function renderFreePage(root, title, week, it) {
+  const session = ensureSession(week, activeDay);
+  const holder = it.holder;
+  title.appendChild(el('div', 'page-sub', it.kind === 'ub'
+    ? 'Upper back · no set progression, beat last time'
+    : 'Accessory · pick for weak points'));
 
-  const card = el('section', 'card exercise');
-  const head = el('div', 'ex-head');
-  const title = el('div', 'ex-title');
-  title.appendChild(el('h2', null, 'Upper back'));
-  head.appendChild(title);
-  head.appendChild(el('div', 'ex-meta', 'No set progression. Beat last time.'));
-  card.appendChild(head);
-
-  const row = el('div', 'chip-row');
-  const pick = btn(`chip-btn wide${ub.name ? ' on' : ''}`, null, () => {
-    const items = [{ value: '', label: 'None this session' }]
-      .concat(E.UPPER_BACK_OPTIONS.map((n) => ({ value: n, label: n })));
-    pickerSheet('Upper back', items, ub.name, (name) => {
-      ub.name = name;
-      if (ub.name && !ub.sets.length) ub.sets = carryForward(week, dayIndex, 'upperBack', ub.name, 3);
-      save();
-      render();
+  const tools = el('div', 'chip-row');
+  if (it.kind === 'ub') {
+    const pick = btn(`chip-btn${holder.name ? '' : ' on'}`, null, () => {
+      const items = [{ value: '', label: 'None this session' }]
+        .concat(E.UPPER_BACK_OPTIONS.map((n) => ({ value: n, label: n })));
+      pickerSheet('Upper back', items, holder.name, (name) => {
+        holder.name = name;
+        if (holder.name && !holder.sets.length) holder.sets = carryForward(week, activeDay, 'upperBack', holder.name, 3);
+        if (!holder.name) holder.sets = holder.sets.filter((s) => s.done);
+        save();
+        render();
+      });
     });
-  });
-  pick.innerHTML = chevron(ub.name || 'Choose exercise');
-  row.appendChild(pick);
-  card.appendChild(row);
+    pick.innerHTML = chevron(holder.name || 'Choose exercise');
+    tools.appendChild(pick);
+  } else {
+    tools.appendChild(btn('chip-btn', 'Rename', () => openAccessoryNameSheet(holder.name, (name) => {
+      holder.name = name; save(); render();
+    })));
+    tools.appendChild(btn('chip-btn danger', 'Remove', () => openConfirmSheet(
+      `Remove ${holder.name || 'this accessory'}?`,
+      'Its sets for this session go too.',
+      () => { session.accessories.splice(it.index, 1); save(); view = 'today'; render(); },
+      'Remove'
+    )));
+  }
+  root.appendChild(tools);
 
-  if (ub.name) card.appendChild(freeSets(ub, week, dayIndex));
-  return card;
+  if (it.kind === 'ub' && !holder.name) {
+    root.appendChild(el('div', 'notice', 'Two or three upper back sessions a week. Pick today\'s exercise above, '
+      + 'and last time\'s numbers carry forward.'));
+    return;
+  }
+
+  const label = holder.name || 'Accessory';
+  const list = el('section', `sets-list c-${it.color}`);
+  let nextClaimed = false;
+  holder.sets.forEach((s, i) => {
+    const w = s.weight ?? s.prevWeight;
+    const r = s.reps ?? s.prevReps;
+    const st = s.done ? 'done' : (!nextClaimed ? (nextClaimed = true, 'next') : null);
+    const open = () => openFreeSetSheet(holder, i, label);
+    list.appendChild(setRow({
+      label: `Set ${i + 1}`,
+      reps: { circle: s.done ? String(s.reps) : (r != null ? String(r) : '—'), text: r != null ? String(r) : '—' },
+      weight: w != null ? fmtNum(w) : '—',
+      sub: s.prevWeight != null || s.prevReps != null
+        ? `last ${s.prevReps ?? '—'} × ${s.prevWeight != null ? fmtNum(s.prevWeight) : '—'}` : 'No previous numbers',
+      state: st,
+      onEdit: open,
+      onTick: () => {
+        primeAudio();
+        if (s.done) { s.done = false; save(); render(); return; }
+        // Nothing to go on yet: ask rather than log an empty set.
+        if (w == null || r == null) { open(); return; }
+        completeFreeSet(holder, i, w, r, label);
+      }
+    }));
+  });
+  root.appendChild(list);
+
+  const add = btn('add-pill', null, () => {
+    const last = holder.sets[holder.sets.length - 1];
+    holder.sets.push({
+      weight: null, reps: null, done: false,
+      prevWeight: last?.weight ?? last?.prevWeight ?? null,
+      prevReps: last?.reps ?? last?.prevReps ?? null
+    });
+    save();
+    render();
+  });
+  add.innerHTML = `Add set ${ICONS.plus}`;
+  root.appendChild(add);
 }
 
 function accessoryNames() {
   const names = new Set();
   for (const s of Object.values(state.sessions)) for (const a of s.accessories || []) if (a.name) names.add(a.name);
   return [...names].sort((a, b) => a.localeCompare(b));
-}
-
-function renderAccessories(week, dayIndex) {
-  const session = ensureSession(week, dayIndex);
-  const wrap = el('div', 'stack');
-
-  session.accessories.forEach((acc, i) => {
-    const card = el('section', 'card exercise');
-    const head = el('div', 'ex-head');
-    const title = el('div', 'ex-title');
-    const nameBtn = btn('name-btn', null, () => openAccessoryNameSheet(acc.name, (name) => {
-      acc.name = name;
-      save();
-      render();
-    }));
-    nameBtn.innerHTML = chevron(acc.name || 'Name this exercise');
-    title.appendChild(nameBtn);
-    title.appendChild(el('span', 'tag acc', 'ACC'));
-    head.appendChild(title);
-    const del = btn('round-btn small danger', null, () => openConfirmSheet(
-      `Remove ${acc.name || 'this accessory'}?`,
-      'Its sets for this session go too.',
-      () => { session.accessories.splice(i, 1); save(); render(); },
-      'Remove'
-    ));
-    del.innerHTML = ICONS.trash;
-    del.setAttribute('aria-label', 'Remove accessory');
-    head.appendChild(del);
-    card.appendChild(head);
-    card.appendChild(freeSets(acc, week, dayIndex));
-    wrap.appendChild(card);
-  });
-
-  const add = btn('add-card', null, () => openAccessoryNameSheet('', (name) => {
-    session.accessories.push({ name, sets: carryForward(week, dayIndex, 'accessory', name, 3) });
-    save();
-    render();
-  }));
-  add.innerHTML = `${ICONS.plus} Add accessory`;
-  wrap.appendChild(add);
-  return wrap;
 }
 
 /** Choose a previously used accessory with one tap, or type a new one. */
@@ -1025,66 +1285,14 @@ function openAccessoryNameSheet(current, onPick) {
   });
 }
 
-/** Set rows for work with no prescribed progression. */
-function freeSets(holder, week, dayIndex) {
-  const box = el('div');
-  const table = el('div', 'sets');
-  table.appendChild(setHeader());
-  const label = holder.name || 'Accessory';
-  holder.sets.forEach((s, i) => {
-    const row = el('div', 'set-row');
-    if (s.done) row.classList.add('is-done');
-    row.appendChild(el('span', 'set-no', String(i + 1)));
-    row.appendChild(el('span', 'set-prev', s.prevWeight != null || s.prevReps != null
-      ? `${s.prevWeight != null ? fmtNum(s.prevWeight) : '—'} × ${s.prevReps ?? '—'}` : '—'));
-
-    const open = () => openFreeSetSheet(holder, i, label);
-    const wVal = btn('val', s.weight != null ? fmtNum(s.weight) : (s.prevWeight != null ? fmtNum(s.prevWeight) : '—'), open);
-    const rVal = btn('val', s.reps != null ? String(s.reps) : (s.prevReps != null ? String(s.prevReps) : '—'), open);
-    if (s.weight == null) wVal.classList.add('planned');
-    if (s.reps == null) rVal.classList.add('planned');
-    wVal.setAttribute('aria-label', `Set ${i + 1} weight`);
-    rVal.setAttribute('aria-label', `Set ${i + 1} reps`);
-    row.appendChild(wVal);
-    row.appendChild(rVal);
-
-    const tick = btn('tick', null, () => {
-      primeAudio();
-      if (s.done) { s.done = false; save(); render(); return; }
-      const w = s.weight ?? s.prevWeight;
-      const r = s.reps ?? s.prevReps;
-      // Nothing to go on yet: ask rather than log an empty set.
-      if (w == null || r == null) { open(); return; }
-      completeFreeSet(holder, i, w, r, label);
-    });
-    tick.innerHTML = ICONS.check;
-    tick.setAttribute('aria-label', s.done ? `Set ${i + 1} done, tap to undo` : `Log set ${i + 1}`);
-    row.appendChild(tick);
-    table.appendChild(row);
-  });
-  box.appendChild(table);
-
-  const add = btn('add-row', null, () => {
-    const last = holder.sets[holder.sets.length - 1];
-    holder.sets.push({
-      weight: null, reps: null, done: false,
-      prevWeight: last?.weight ?? last?.prevWeight ?? null,
-      prevReps: last?.reps ?? last?.prevReps ?? null
-    });
-    save();
-    render();
-  });
-  add.innerHTML = `${ICONS.plus} Add set`;
-  box.appendChild(add);
-  return box;
-}
-
 function completeFreeSet(holder, i, weight, reps, label) {
   const s = holder.sets[i];
   s.weight = weight;
   s.reps = reps;
   s.done = true;
   s.at = Date.now();
+  const session = ensureSession(currentWeek(), activeDay);
+  if (!session.startedAt) session.startedAt = Date.now();
   startRest({ exerciseKind: 'accessory', setKind: 'normal', liftName: label, setNo: i + 1 });
   save();
   render();
@@ -1098,7 +1306,7 @@ function openFreeSetSheet(holder, i, label) {
     eyebrow: `Set ${i + 1}`,
     title: label,
     lead: s.prevWeight != null || s.prevReps != null
-      ? `Last time ${s.prevWeight != null ? fmtWeight(s.prevWeight) : '—'} × ${s.prevReps ?? '—'}`
+      ? `Last time ${s.prevReps ?? '—'} × ${s.prevWeight != null ? fmtWeight(s.prevWeight) : '—'}`
       : 'No previous numbers yet.',
     weight: start,
     step: unitStep,
@@ -1258,35 +1466,6 @@ function openSetEditor(cfg) {
   });
 }
 
-/* ---------- Session footer ---------------------------------------------- */
-
-function renderSessionFooter(week, dayIndex) {
-  const session = ensureSession(week, dayIndex);
-  const card = el('section', 'card');
-  card.appendChild(el('h2', 'card-title', 'Session'));
-
-  const notes = el('textarea', 'text-input');
-  notes.placeholder = 'Session notes';
-  notes.rows = 2;
-  notes.value = session.notes || '';
-  notes.onchange = () => { session.notes = notes.value; save(); };
-  card.appendChild(notes);
-
-  const finish = btn(`btn block big ${session.finishedAt ? 'done' : 'primary'}`,
-    session.finishedAt ? 'Session finished ✓' : 'Finish session', () => {
-      session.finishedAt = session.finishedAt ? null : Date.now();
-      if (session.finishedAt) {
-        captureSessionHr(week, dayIndex);
-        stopRest();
-      }
-      save();
-      render();
-    });
-  finish.style.marginTop = '12px';
-  card.appendChild(finish);
-  return card;
-}
-
 function summariseSession(week, dayIndex) {
   const session = state.sessions[sessionKey(week, dayIndex)];
   let setsDone = 0;
@@ -1336,44 +1515,43 @@ function captureSessionHr(week, dayIndex) {
 
 function renderProgram(root) {
   const week = currentWeek();
-  header(root, { title: 'Program', sub: '21 weeks · 3 blocks · SBS Hypertrophy', weekPicker: true });
+  header(root, { eyebrow: '21 weeks · 3 blocks', title: 'Program', weekPicker: true });
 
   days().forEach((day, i) => {
-    const card = el('section', 'card');
-    const head = el('div', 'card-title-row');
-    head.appendChild(el('h2', 'card-title', `${day.name}${state.config.schedule[i] ? ` · ${state.config.schedule[i]}` : ''}`));
+    const head = el('div', 'section-row');
+    head.appendChild(el('h2', 'section-title', `${day.name}${state.config.schedule[i] ? ` · ${state.config.schedule[i]}` : ''}`));
     if (isDayComplete(week, i)) head.appendChild(el('span', 'tag done', 'DONE'));
-    const go = btn('chip-btn', 'Open', () => { activeDay = i; view = 'today'; render(); window.scrollTo(0, 0); });
-    head.appendChild(go);
-    card.appendChild(head);
+    root.appendChild(head);
 
+    const card = el('section', 'card list');
     for (const liftId of day.lifts) {
       const plan = liftPlan(liftId, week);
-      const row = el('div', 'list-row');
-      const nm = el('div', 'grow');
-      nm.innerHTML = `<b>${esc(plan.liftName)}</b><span>${Math.round(plan.intensity * 1000) / 10}% of ${fmtWeight(trainingMax(liftId, week))}</span>`;
-      row.appendChild(nm);
-      const normalCount = plan.deload ? plan.sets.length : plan.sets.length - 1;
-      row.appendChild(el('div', 'list-mid', plan.deload
-        ? `${normalCount} × ${plan.normalReps}`
-        : `${normalCount} × ${plan.normalReps} + ${plan.effectiveRepOut}+`));
-      row.appendChild(el('div', 'list-end', fmtWeight(plan.weight)));
+      const row = btn('list-row', null, () => {
+        activeDay = i;
+        openItem(`lift:${liftId}`);
+      });
+      row.appendChild(avatar(plan.liftName, LIFT_COLOR[liftId] || 'blue', 0));
+      const text = el('span', 'grow');
+      const normal = plan.deload ? plan.sets.length : plan.sets.length - 1;
+      text.innerHTML = `<b>${esc(plan.liftName)}</b><span>${normal} × ${plan.normalReps}${plan.deload ? '' : ` + ${plan.effectiveRepOut}+`} · ${Math.round(plan.intensity * 1000) / 10}%</span>`;
+      row.appendChild(text);
+      row.appendChild(el('span', 'list-end', fmtWeight(plan.weight)));
       card.appendChild(row);
     }
     root.appendChild(card);
   });
 
-  const info = el('div', 'notice info');
+  const info = el('div', 'notice');
   info.innerHTML = '<b>How this progresses.</b> Intensity climbs 2.5 points a week in three-week waves, '
     + 'and each block starts 2.5 points above the last. Weeks 7, 14 and 21 are deloads at 60%. '
     + 'Your training max moves only on the last set of each lift.';
   root.appendChild(info);
 
-  const ref = el('section', 'card');
-  ref.appendChild(el('h2', 'card-title', 'Training max response'));
+  root.appendChild(el('h2', 'section-title', 'Training max response'));
+  const ref = el('section', 'card list');
   for (const row of E.TM_ADJUSTMENTS) {
-    const r = el('div', 'list-row');
-    r.appendChild(el('div', 'grow', row.label));
+    const r = el('div', 'list-row static');
+    r.appendChild(el('span', 'grow', row.label));
     const pct = el('span', `delta ${row.factor > 0 ? 'up' : row.factor < 0 ? 'down' : 'flat'}`);
     pct.textContent = `${row.factor > 0 ? '+' : ''}${(row.factor * 100).toFixed(1)}%`;
     r.appendChild(pct);
@@ -1384,63 +1562,96 @@ function renderProgram(root) {
 
 /* ---------- Progress ---------------------------------------------------- */
 
-function renderProgress(root) {
-  header(root, { title: 'Progress', sub: 'Training max by week' });
+function liftSeries(liftId) {
+  const series = [];
+  for (let w = 1; w <= E.TOTAL_WEEKS; w++) series.push(trainingMax(liftId, w));
+  const latestWeek = lastLoggedWeek(liftId);
+  // The number that matters is the training max you will lift with next,
+  // which is the week after the last one you logged a rep-out set in.
+  const nowWeek = Math.min(E.TOTAL_WEEKS, (latestWeek || 0) + 1);
+  const start = series[0];
+  const now = series[nowWeek - 1];
+  return { series, nowWeek, start, now, changePct: start ? ((now - start) / start) * 100 : 0 };
+}
 
-  const anyData = Object.keys(state.sessions).length > 0;
+function renderProgress(root) {
+  header(root, { eyebrow: 'Training max by week', title: 'Progress' });
+
+  const lifts = E.ALL_SLOTS.filter((slot) => Number(state.config.lifts[slot.id]?.startTm) > 0);
+  const anyData = lifts.some((slot) => lastLoggedWeek(slot.id));
   if (!anyData) {
     const card = el('section', 'card');
-    card.appendChild(el('div', 'empty', 'Log a session and your training maxes will start tracking here.'));
+    card.appendChild(el('div', 'empty', 'Log a last set and your training maxes start tracking here.'));
     root.appendChild(card);
-    return;
   }
 
-  for (const slot of E.ALL_SLOTS) {
-    const lift = state.config.lifts[slot.id];
-    if (!(Number(lift?.startTm) > 0)) continue;
+  // Change since week 1, one bar per lift, the way MacroFactor shows targets.
+  const summary = el('section', 'card change-card');
+  summary.appendChild(el('div', 'eyebrow', 'Change since week 1'));
+  const maxAbs = Math.max(3, ...lifts.map((s) => Math.abs(liftSeries(s.id).changePct)));
+  for (const slot of lifts) {
+    const s = liftSeries(slot.id);
+    const row = btn(`change-row c-${LIFT_COLOR[slot.id]}`, null, () => openProgressSheet(slot.id));
+    row.style.setProperty('--w', `${Math.max(2, (Math.abs(s.changePct) / maxAbs) * 100)}%`);
+    row.innerHTML = `<span class="change-name">${esc(state.config.lifts[slot.id].name)}</span>`
+      + `<span class="change-track"><i class="${s.changePct < 0 ? 'neg' : ''}"></i></span>`
+      + `<span class="change-val">${s.changePct >= 0 ? '+' : ''}${s.changePct.toFixed(1)}%</span>`;
+    summary.appendChild(row);
+  }
+  root.appendChild(summary);
 
-    const series = [];
-    for (let w = 1; w <= E.TOTAL_WEEKS; w++) series.push(trainingMax(slot.id, w));
-    const latestWeek = lastLoggedWeek(slot.id);
-    // The number that matters is the training max you will lift with next,
-    // which is the week after the last one you logged a rep-out set in.
-    const nowWeek = Math.min(E.TOTAL_WEEKS, (latestWeek || 0) + 1);
-    const start = series[0];
-    const now = series[nowWeek - 1];
-    const changePct = start ? ((now - start) / start) * 100 : 0;
+  root.appendChild(el('h2', 'section-title', 'Insights'));
+  const grid = el('div', 'insight-grid');
+  for (const slot of lifts) {
+    const s = liftSeries(slot.id);
+    const card = btn(`card insight c-${LIFT_COLOR[slot.id]}`, null, () => openProgressSheet(slot.id));
+    card.innerHTML = `<b class="insight-title">${esc(state.config.lifts[slot.id].name)}</b>`
+      + `<span class="insight-sub">${lastLoggedWeek(slot.id) ? `Week 1 – ${s.nowWeek}` : 'No last sets yet'}</span>`;
+    card.appendChild(lineChart(s.series.slice(0, Math.max(2, s.nowWeek)), { mini: true }));
+    const foot = el('span', 'insight-foot');
+    foot.innerHTML = `<span><b>${fmtNum(Math.round(s.now * 10) / 10)}</b> <small>${esc(state.profile.units)}</small></span>${ICONS.next}`;
+    card.appendChild(foot);
+    grid.appendChild(card);
+  }
+  root.appendChild(grid);
+}
 
-    const card = el('section', 'card');
-    const head = el('div', 'card-title-row');
-    head.appendChild(el('h2', 'card-title', lift.name));
-    head.appendChild(el('span', `tag ${E.isMainLift(slot.id) ? 'main' : 'aux'}`, E.isMainLift(slot.id) ? 'MAIN' : 'AUX'));
-    card.appendChild(head);
-
-    const line = el('div', 'hero-stat');
-    line.innerHTML = `<b>${fmtNum(now)}<small> ${esc(state.profile.units)}</small></b>`
-      + `<span class="delta ${changePct > 0.05 ? 'up' : changePct < -0.05 ? 'down' : 'flat'}">`
-      + `${changePct >= 0 ? '+' : ''}${changePct.toFixed(1)}%</span>`
-      + `<span class="muted">from ${fmtNum(start)} · week ${nowWeek}</span>`;
-    card.appendChild(line);
-
-    card.appendChild(areaChart(series.slice(0, Math.max(2, nowWeek))));
+function openProgressSheet(liftId) {
+  const s = liftSeries(liftId);
+  const lift = state.config.lifts[liftId];
+  openSheet(lift.name, (panel) => {
+    panel.classList.add(`c-${LIFT_COLOR[liftId]}`);
+    const hero = el('div', 'hero-stat');
+    hero.innerHTML = `<div><span class="eyebrow">Training max · week ${s.nowWeek}</span>`
+      + `<b>${fmtNum(Math.round(s.now * 10) / 10)}<small> ${esc(state.profile.units)}</small></b></div>`
+      + `<div><span class="eyebrow">Change</span><b class="${s.changePct > 0.05 ? 'up' : s.changePct < -0.05 ? 'down' : ''}">`
+      + `${s.changePct >= 0 ? '+' : ''}${s.changePct.toFixed(1)}<small> %</small></b></div>`;
+    panel.appendChild(hero);
+    panel.appendChild(lineChart(s.series.slice(0, Math.max(2, s.nowWeek)), { axis: true }));
 
     const logged = [];
     for (let w = 1; w <= E.TOTAL_WEEKS; w++) {
-      const r = repOutResult(slot.id, w);
+      const r = repOutResult(liftId, w);
       if (r) logged.push({ week: w, ...r });
     }
-    for (const r of logged.slice(-5).reverse()) {
-      const row = el('div', 'list-row');
-      row.appendChild(el('div', 'grow', `Week ${r.week}`));
-      row.appendChild(el('div', 'list-mid', `${r.reps} / ${r.effectiveTarget} reps`));
-      const adj = E.trainingMaxAdjustment(r.reps, r.effectiveTarget);
-      const d = el('span', `delta ${adj.factor > 0 ? 'up' : adj.factor < 0 ? 'down' : 'flat'}`);
-      d.textContent = `${adj.factor > 0 ? '+' : ''}${(adj.factor * 100).toFixed(1)}%`;
-      row.appendChild(d);
-      card.appendChild(row);
+    if (logged.length) {
+      panel.appendChild(el('div', 'eyebrow', 'Last sets'));
+      const list = el('div', 'card list flat');
+      for (const r of logged.slice().reverse()) {
+        const row = el('div', 'list-row static');
+        row.appendChild(el('span', 'grow', `Week ${r.week}`));
+        row.appendChild(el('span', 'list-mid', `${r.reps} of ${r.effectiveTarget} reps`));
+        const adj = E.trainingMaxAdjustment(r.reps, r.effectiveTarget);
+        const d = el('span', `delta ${adj.factor > 0 ? 'up' : adj.factor < 0 ? 'down' : 'flat'}`);
+        d.textContent = `${adj.factor > 0 ? '+' : ''}${(adj.factor * 100).toFixed(1)}%`;
+        row.appendChild(d);
+        list.appendChild(row);
+      }
+      panel.appendChild(list);
+    } else {
+      panel.appendChild(el('div', 'card-note', 'No last sets logged for this lift yet.'));
     }
-    root.appendChild(card);
-  }
+  });
 }
 
 function lastLoggedWeek(liftId) {
@@ -1448,32 +1659,42 @@ function lastLoggedWeek(liftId) {
   return null;
 }
 
-function areaChart(values) {
-  const w = 320;
-  const h = 96;
-  const padY = 10;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = max - min || 1;
-  const pts = values.map((v, i) => {
-    const x = 4 + (i / Math.max(1, values.length - 1)) * (w - 8);
-    const y = h - padY - ((v - min) / span) * (h - padY * 2);
-    return [x, y];
-  });
+/** Line with dots and a soft band under it. `axis` adds value labels on the right. */
+function lineChart(values, { mini = false, axis = false } = {}) {
+  const w = axis ? 340 : 160;
+  const h = axis ? 180 : 64;
+  const padR = axis ? 44 : 6;
+  const padY = axis ? 16 : 8;
+  let min = Math.min(...values);
+  let max = Math.max(...values);
+  if (max - min < 1) { min -= 1; max += 1; }
+  const span = max - min;
+  const pts = values.map((v, i) => [
+    6 + (i / Math.max(1, values.length - 1)) * (w - padR - 12),
+    h - padY - ((v - min) / span) * (h - padY * 2)
+  ]);
   const line = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  const [lx, ly] = pts[pts.length - 1];
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', 'chart');
-  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  svg.setAttribute('preserveAspectRatio', 'none');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.innerHTML =
-    `<line x1="0" y1="${padY}" x2="${w}" y2="${padY}" class="grid"/>`
-    + `<line x1="0" y1="${h - padY}" x2="${w}" y2="${h - padY}" class="grid"/>`
-    + `<polygon class="area" points="4,${h} ${line} ${lx.toFixed(1)},${h}"/>`
+  const band = pts.map(([x, y]) => `${x.toFixed(1)},${(y - 5).toFixed(1)}`).join(' ')
+    + ' ' + pts.slice().reverse().map(([x, y]) => `${x.toFixed(1)},${(y + 5).toFixed(1)}`).join(' ');
+  const dotR = values.length > 12 ? 2.5 : 3.5;
+  let svg = '';
+  if (axis) {
+    for (let i = 0; i <= 3; i++) {
+      const v = min + (span * i) / 3;
+      const y = h - padY - (i / 3) * (h - padY * 2);
+      svg += `<line class="grid" x1="0" x2="${w - padR + 4}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/>`
+        + `<text x="${w}" y="${(y + 4).toFixed(1)}" text-anchor="end">${fmtNum(Math.round(v * 10) / 10)}</text>`;
+    }
+  }
+  svg += `<polygon class="band" points="${band}"/>`
     + `<polyline class="line" points="${line}"/>`
-    + `<circle class="dot" cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4"/>`;
-  return svg;
+    + pts.map(([x, y]) => `<circle class="dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${dotR}"/>`).join('');
+  const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  node.setAttribute('class', `chart${mini ? ' mini' : ''}`);
+  node.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  node.setAttribute('aria-hidden', 'true');
+  node.innerHTML = svg;
+  return node;
 }
 
 /* ---------- Shared controls --------------------------------------------- */
@@ -1652,13 +1873,14 @@ function renderSetup(root) {
     save();
     view = 'today';
     render();
+    window.scrollTo(0, 0);
   }));
 }
 
 /* ---------- Settings ---------------------------------------------------- */
 
 function renderSettings(root) {
-  header(root, { title: 'Settings', sub: 'Cycle, lifts, strap and sync' });
+  header(root, { eyebrow: 'Cycle, lifts, strap and sync', title: 'Settings' });
 
   const cycle = settingsCard('Cycle');
   const weekItems = [];
@@ -2017,14 +2239,16 @@ function openSheet(title, build) {
   const sheet = $('#sheet');
   const panel = $('#sheet-panel');
   panel.innerHTML = '';
+  panel.className = 'sheet-panel';
   panel.scrollTop = 0;
   panel.appendChild(el('div', 'grabber'));
   const head = el('div', 'sheet-head');
-  head.appendChild(el('h2', null, title));
   const close = btn('round-btn', null, closeSheet);
   close.innerHTML = ICONS.close;
   close.setAttribute('aria-label', 'Close');
   head.appendChild(close);
+  head.appendChild(el('h2', null, title));
+  head.appendChild(el('span', 'sheet-head-pad'));
   panel.appendChild(head);
   build(panel);
   sheet.classList.add('open');
@@ -2043,7 +2267,7 @@ function pickerSheet(title, items, current, onPick, note) {
     for (const item of items) {
       const b = btn(`pick${item.tone ? ` ${item.tone}` : ''}`, null, () => { closeSheet(); onPick(item.value); });
       b.innerHTML = `<span><b>${esc(item.label)}</b>${item.sub ? `<small>${esc(item.sub)}</small>` : ''}</span>`
-        + (item.value === current ? `<i>${ICONS.check}</i>` : '');
+        + '<i class="radio"></i>';
       b.setAttribute('aria-pressed', item.value === current ? 'true' : 'false');
       list.appendChild(b);
     }
