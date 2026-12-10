@@ -1150,7 +1150,7 @@ function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, p
 
   const body = btn('set-body', null, onEdit);
   body.innerHTML = `<span class="set-label">${esc(label)}</span>`
-    + `<span class="set-main"><b>${esc(reps.text)}</b><i>×</i><b>${esc(weight)}</b><small>${esc(state.profile.units)}</small></span>`
+    + `<span class="set-main"><b>${esc(reps.text)}</b><i>×</i><b>${esc(weight)}</b>${weight === 'BW' ? '' : `<small>${esc(state.profile.units)}</small>`}</span>`
     + (sub ? `<span class="set-sub">${esc(sub)}</span>` : '');
   body.setAttribute('aria-label', `${label}: ${reps.text} reps at ${weight} ${state.profile.units}. Edit`);
   row.appendChild(body);
@@ -1381,9 +1381,9 @@ function renderFreePage(root, title, week, it) {
     list.appendChild(setRow({
       label: `Set ${i + 1}`,
       reps: { circle: s.done ? String(s.reps) : (r != null ? String(r) : '—'), text: r != null ? String(r) : '—' },
-      weight: w != null ? fmtNum(w) : '—',
+      weight: w != null ? loadText(w) : '—',
       sub: s.prevWeight != null || s.prevReps != null
-        ? `last ${s.prevReps ?? '—'} × ${s.prevWeight != null ? fmtNum(s.prevWeight) : '—'}` : 'No previous numbers',
+        ? `last ${s.prevReps ?? '—'} × ${s.prevWeight != null ? loadText(s.prevWeight) : '—'}` : 'No previous numbers',
       state: st,
       onEdit: open,
       onTick: () => {
@@ -1481,7 +1481,7 @@ function openFreeSetSheet(holder, i, label) {
     eyebrow: `Set ${i + 1}`,
     title: label,
     lead: s.prevWeight != null || s.prevReps != null
-      ? `Last time ${s.prevReps ?? '—'} × ${s.prevWeight != null ? fmtWeight(s.prevWeight) : '—'}`
+      ? `Last time ${s.prevReps ?? '—'} × ${s.prevWeight == null ? '—' : Number(s.prevWeight) === 0 ? 'bodyweight' : fmtWeight(s.prevWeight)}`
       : 'No previous numbers yet.',
     weight: start,
     step: unitStep,
@@ -2005,10 +2005,16 @@ function namedHistory(name, exclude) {
   return out.sort((a, b) => (b.week - a.week) || (b.dayIndex - a.dayIndex));
 }
 
+/** A load for display: 0 on a pull-up or dip is bodyweight, not "0 kg". */
+function loadText(w) {
+  return Number(w) === 0 ? 'BW' : fmtNum(w);
+}
+
 function setsText(sets) {
-  const weights = [...new Set(sets.map((x) => fmtNum(x.weight)))];
-  if (weights.length === 1) return `${weights[0]} ${state.profile.units} × ${sets.map((x) => x.reps).join(', ')}`;
-  return sets.map((x) => `${fmtNum(x.weight)}×${x.reps}`).join(', ');
+  const weights = [...new Set(sets.map((x) => loadText(x.weight)))];
+  const unit = (w) => (w === 'BW' ? '' : ` ${state.profile.units}`);
+  if (weights.length === 1) return `${weights[0]}${unit(weights[0])} × ${sets.map((x) => x.reps).join(', ')}`;
+  return sets.map((x) => `${loadText(x.weight)}×${x.reps}`).join(', ');
 }
 
 function historyRow({ title, when, detail, factor }) {
