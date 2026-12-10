@@ -42,6 +42,16 @@ jobs:
           curl -fs -X POST localhost:8788/api/push -H 'Content-Type: application/json' \
             -d '{"docs":[{"id":"session:1-1","body":{"synthetic":false},"updatedAt":500}]}' \
             | grep -q '"stale"'
+          # Each profile has its own log
+          curl -fs -X POST localhost:8788/api/push -H 'Content-Type: application/json' -H 'X-SBS-Profile: second' \
+            -d '{"docs":[{"id":"session:1-1","body":{"other":true},"updatedAt":2000}]}' \
+            | grep -q '"applied":\["session:1-1"\]'
+          curl -fs 'localhost:8788/api/pull?since=0' | grep -q '"synthetic":true'
+          ! curl -fs 'localhost:8788/api/pull?since=0' | grep -q '"other"'
+          curl -fs -H 'X-SBS-Profile: second' 'localhost:8788/api/pull?since=0' | grep -q '"other":true'
+          # A device that synced as one person cannot push into another
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8788/api/push -H 'Content-Type: application/json' \
+            -H 'X-SBS-Profile: second' -d '{"docs":[],"user":"default"}')" = 409
           # The app shell is served from the same origin
-          curl -fs localhost:8788/sw.js | grep -q "sbs-hypertrophy-v7"
+          curl -fs localhost:8788/sw.js | grep -q "sbs-hypertrophy-v8"
           echo "Server smoke test passed."

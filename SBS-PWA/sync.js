@@ -22,17 +22,39 @@
 
 'use strict';
 
-const IDB_NAME = 'sbs';
 const IDB_VERSION = 1;
 const LEGACY_KEY = 'sbs.hypertrophy.v1';
+const PROFILE_KEY = 'sbs.profile';
+
+/* --------------------------------------------------------------------------
+   People
+   Each person's log lives in its own IndexedDB database on the device and
+   under its own user on the server. The default profile keeps the original
+   database name, so a device from before profiles carries on untouched.
+   -------------------------------------------------------------------------- */
+
+function currentProfile() {
+  let p = null;
+  try { p = localStorage.getItem(PROFILE_KEY); } catch { /* private mode */ }
+  return p && /^[a-z0-9][a-z0-9-]{0,31}$/.test(p) ? p : 'default';
+}
+
+function setProfile(id) {
+  try {
+    if (id === 'default') localStorage.removeItem(PROFILE_KEY);
+    else localStorage.setItem(PROFILE_KEY, id);
+  } catch { /* private mode */ }
+}
+
+const idbName = (profile) => (profile === 'default' ? 'sbs' : `sbs-p-${profile}`);
 
 /* --------------------------------------------------------------------------
    IndexedDB helpers
    -------------------------------------------------------------------------- */
 
-function idbOpen() {
+function idbOpen(name) {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+    const req = indexedDB.open(name, IDB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains('docs')) db.createObjectStore('docs', { keyPath: 'id' });
@@ -119,6 +141,9 @@ function docsToState(docs, defaults) {
               server: a redirect to its login page, a 401/403, or a login page
               served as HTML. Only signing in again fixes it.
      server   the server itself answered with an error.
+     mismatch this device last synced as a different person than the server
+              now says it is talking to. Nothing is pushed or pulled until
+              that is sorted out, so one person's log never lands in another's.
 
    Redirects are never followed. A followed redirect to the login page on
    another origin fails exactly like a dead network, and one on the same origin
@@ -138,6 +163,9 @@ async function apiFetch(url, opts = {}) {
     res = await fetch(url, { cache: 'no-store', ...opts, redirect: 'manual' });
   } catch (err) {
     throw new SyncError('offline', 'Server not reachable');
+  }
+  if (res.status === 409) {
+    throw new SyncError('mismatch', 'This device holds someone else\'s log. Switch person or reset this device.');
   }
   if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)
       || res.status === 401 || res.status === 403) {
@@ -165,6 +193,8 @@ const RETRY_DELAYS = [3_000, 10_000, 30_000];
 
 class Store {
   constructor() {
+    this.profile = currentProfile();
+    this.user = null;           // who the server said this log belongs to
     this.db = null;
     this.docs = new Map();      // id -> { id, body, updatedAt, dirty }
     this.lastRev = 0;
@@ -195,14 +225,15 @@ class Store {
       syncing: this.syncing,
       lastSyncAt: this.lastSyncAt,
       error: this.errorKind === 'offline' ? null : this.lastError,
-      needsSignIn: this.errorKind === 'auth'
+      needsSignIn: this.errorKind === 'auth',
+      mismatch: this.errorKind === 'mismatch'
     };
   }
 
   /* ---- startup --------------------------------------------------------- */
 
   async init(defaults) {
-    this.db = await idbOpen();
+    this.db = await idbOpen(idbName(this.profile));
 
     const all = (await idbTx(this.db, 'docs', 'readonly', (os) => os.getAll())) || [];
     for (const row of all) this.docs.set(row.id, row);
@@ -212,6 +243,7 @@ class Store {
       if (m.k === 'lastRev') this.lastRev = Number(m.v) || 0;
       if (m.k === 'serverUrl') this.serverUrl = String(m.v || '');
       if (m.k === 'lastSyncAt') this.lastSyncAt = Number(m.v) || null;
+      if (m.k === 'user') this.user = String(m.v || '') || null;
     }
 
     // Default the server to wherever this page came from, which is right when
@@ -222,7 +254,7 @@ class Store {
       await this._setMeta('serverUrl', this.serverUrl);
     }
 
-    if (!this.docs.size) await this._importLegacy(defaults);
+    if (!this.docs.size && this.profile === 'default') await this._importLegacy(defaults);
 
     const docMap = {};
     for (const [id, row] of this.docs) docMap[id] = row.body;
@@ -323,6 +355,31 @@ class Store {
     return apiFetch(`${base}/api/health`);
   }
 
+  _headers(extra = {}) {
+    return { 'X-SBS-Profile': this.profile, ...extra };
+  }
+
+  /** People on the server: { mode: 'profile' | 'header', profiles: [{ id, name }] }. */
+  async listProfiles() {
+    if (!this.serverUrl) throw new Error('Set a server address first.');
+    return apiFetch(`${this.serverUrl}/api/profiles`, { headers: this._headers() });
+  }
+
+  async saveProfile(id, name) {
+    if (!this.serverUrl) throw new Error('Set a server address first.');
+    return apiFetch(`${this.serverUrl}/api/profiles`, {
+      method: 'POST',
+      headers: this._headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ id, name })
+    });
+  }
+
+  /** Remember a different person and reload; each person has their own database. */
+  switchProfile(id) {
+    setProfile(id);
+    location.reload();
+  }
+
   scheduleSync(delay = 1500) {
     clearTimeout(this._timer);
     this._timer = setTimeout(() => this.sync().catch(() => {}), delay);
@@ -344,11 +401,14 @@ class Store {
       if (dirty.length) {
         const out = await apiFetch(`${this.serverUrl}/api/push`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: this._headers({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
+            // The server refuses the push if it now names someone else.
+            user: this.user || undefined,
             docs: dirty.map((d) => ({ id: d.id, body: d.body, updatedAt: d.updatedAt }))
           })
         });
+        await this._rememberUser(out.user);
 
         const clean = [];
         for (const id of out.applied) {
@@ -374,7 +434,8 @@ class Store {
         await this._writeDocs(clean);
       }
 
-      const pulled = await apiFetch(`${this.serverUrl}/api/pull?since=${this.lastRev}`);
+      const pulled = await apiFetch(`${this.serverUrl}/api/pull?since=${this.lastRev}`, { headers: this._headers() });
+      await this._rememberUser(pulled.user);
 
       const incoming = [];
       for (const doc of pulled.docs || []) {
@@ -408,6 +469,21 @@ class Store {
       this._emit(remoteChanged ? 'remote' : 'sync-end');
     }
     return this.status();
+  }
+
+  /**
+   * The first answer from the server says whose log this is; every later one
+   * must say the same. An older server sends no user and is taken at its word.
+   */
+  async _rememberUser(user) {
+    if (!user) return;
+    if (this.user && this.user !== user) {
+      throw new SyncError('mismatch', 'This device holds someone else\'s log. Switch person or reset this device.');
+    }
+    if (!this.user) {
+      this.user = user;
+      await this._setMeta('user', user);
+    }
   }
 
   /** Current documents reassembled into the app's state shape. */
@@ -449,6 +525,8 @@ class Store {
     this._snapshots.clear();
     this.lastRev = 0;
     this.lastSyncAt = null;
+    this.user = null;
+    if (this.errorKind === 'mismatch') { this.errorKind = null; this.lastError = null; }
     // The old localStorage blob is kept as a safety net, but a deliberate
     // reset must take it too: init() re-imports it into an empty store as
     // dirty documents, which would push the wiped data straight back.
@@ -458,6 +536,8 @@ class Store {
 
 const SBSStore = {
   Store,
+  currentProfile,
+  setProfile,
   stateToDocs,
   docsToState,
   LEGACY_KEY

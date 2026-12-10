@@ -21,9 +21,9 @@ Concretely, that means:
   original spreadsheet, and that part is solid. Everything around it — sync, UI, the
   Bluetooth layer, the iOS build — has been exercised far less, and some of it has never
   run on real hardware at all.
-- **Built for exactly one setup.** One user, one phone, one LAN, no authentication, no
-  multi-user support, no internet exposure. There is no login because there is nobody
-  else to log in.
+- **Built for one household.** A few people, their phones, one server, no
+  authentication of its own and no internet exposure. Several people can keep separate
+  logs (see *People* below), but the app does not stop one of them opening another's.
 - **Not medical or coaching advice.** It is a calculator and a logbook. If the numbers
   look wrong, they might be. Use your own judgement about what you lift.
 
@@ -130,6 +130,25 @@ Silence means all 48 assertions passed.
 For the iPhone, see [SBS-PWA/README.md](SBS-PWA/README.md). In short: load it from the
 sync server over HTTPS, add it to the home screen, and expect no heart-rate strap in
 Safari, which has no Web Bluetooth.
+
+## People
+
+Each person has their own training maxes, program and log, stored under their own user
+on the server and in their own browser database on each device. Two ways to decide who
+is who:
+
+- **Profiles (default).** Settings → People → *Add a person*. Anyone using the app can
+  switch person from the chip in the top bar. Fine for a household; it is a convenience,
+  not a lock.
+- **From your login proxy.** If a single-sign-on proxy sits in front of the server and
+  passes the signed-in user name in a header, set `USER_HEADER` to that header's name
+  and each login gets its own log. Set `OWNER_USER` to the login whose log already exists,
+  so it keeps it. Only do this when the proxy is the *only* way to reach the server: the
+  server believes the header.
+
+A database from before people existed is migrated on first start: its log becomes the
+default person's, and the old table is kept, renamed, as a fallback. A device that last
+synced as one person refuses to push into another person's log.
 
 ## Your data
 

@@ -78,11 +78,15 @@ const isConfigured = () =>
    Derived program values
    ========================================================================== */
 
-const days = () => E.SPLITS[state.config.frequency] || E.SPLITS['3x'];
+const hasTm = (liftId) => Number(state.config.lifts[liftId]?.startTm) > 0;
+/** Training days, each with only the lifts that have a training max: a lift
+    without one is not in the program yet, so it must not hold a day open. */
+const days = () => (E.SPLITS[state.config.frequency] || E.SPLITS['3x'])
+  .map((d) => ({ ...d, lifts: d.lifts.filter(hasTm) }));
 const sessionKey = (week, dayIndex) => `${week}-${dayIndex}`;
 
 function dayIndexFor(liftId) {
-  return days().findIndex((d) => d.lifts.includes(liftId));
+  return (E.SPLITS[state.config.frequency] || E.SPLITS['3x']).findIndex((d) => d.lifts.includes(liftId));
 }
 
 function setsFor(liftId) {
@@ -584,6 +588,8 @@ function header(root, { eyebrow, title, sub, weekPicker }) {
   bar.appendChild(el('span', 'spacer'));
   bar.appendChild(syncPillButton());
   bar.appendChild(hrButton());
+  const chip = personChip();
+  if (chip) bar.appendChild(chip);
   root.appendChild(bar);
 
   const head = el('div', 'page-head');
@@ -1652,6 +1658,136 @@ function renderProgram(root) {
   root.appendChild(ref);
 }
 
+/* ---------- People -------------------------------------------------------- */
+
+// Who else trains from this server. Fetched, never stored: the server is the
+// list's home. null until the first answer.
+let people = null;
+
+async function loadPeople() {
+  if (!store.serverUrl || !store.listProfiles) return null;
+  try {
+    people = await store.listProfiles();
+  } catch (err) {
+    // Offline or signed out: keep whatever we had.
+  }
+  return people;
+}
+
+function personName() {
+  if (!people) return store.profile === 'default' ? null : store.profile;
+  const me = people.profiles.find((p) => p.id === (people.mode === 'header' ? store.user : store.profile));
+  return me?.name || (people.mode === 'header' ? people.profiles[0]?.name : null) || null;
+}
+
+/** A small chip in the top bar once there is more than one person to be. */
+function personChip() {
+  if (!people || people.mode !== 'profile' || people.profiles.length < 2) return null;
+  const name = personName() || 'Me';
+  const b = btn('person-chip', initials(name), openPeopleSheet);
+  b.setAttribute('aria-label', `${name}, switch person`);
+  return b;
+}
+
+function slugFor(name) {
+  const base = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'person';
+  return `${/^[a-z0-9]/.test(base) ? base : `p${base}`}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function openPeopleSheet() {
+  if (!store.serverUrl) {
+    alertSheet('People need the server', 'Each person\'s log lives on your sync server. Set its address under Sync first.');
+    return;
+  }
+  openSheet('People', (panel) => {
+    const list = el('div', 'pick-list');
+    panel.appendChild(list);
+    const fill = () => {
+      list.innerHTML = '';
+      if (!people) { list.appendChild(el('div', 'card-note', 'Can\'t reach the server right now.')); return; }
+      if (people.mode === 'header') {
+        list.appendChild(el('div', 'card-note', `Signed in as ${personName() || 'you'}. People come from your server's login, `
+          + 'so to switch, sign in as someone else.'));
+        return;
+      }
+      for (const p of people.profiles) {
+        const here = p.id === store.profile;
+        const row = btn(`pick${here ? ' on' : ''}`, null, () => {
+          if (here) { closeSheet(); return; }
+          closeSheet();
+          store.switchProfile(p.id);
+        });
+        row.innerHTML = `<span class="avatar small c-${here ? 'blue' : 'purple'}"><span>${esc(initials(p.name))}</span></span>`
+          + `<span class="grow">${esc(p.name)}</span><i class="radio"></i>`;
+        row.setAttribute('aria-pressed', String(here));
+        list.appendChild(row);
+      }
+    };
+    fill();
+    loadPeople().then(fill);
+
+    panel.appendChild(el('div', 'card-note', 'Each person gets their own maxes, program and log. Switching keeps everything; '
+      + 'it just opens the other person\'s log on this device. This is a convenience, not a lock: '
+      + 'anyone who can open the app can switch.'));
+    const add = btn('btn primary block', 'Add a person', () => nameSheet('Add a person', '', async (name) => {
+      try {
+        const saved = await store.saveProfile(slugFor(name), name);
+        store.switchProfile(saved.id);
+      } catch (err) {
+        alertSheet('Could not add that person', err.message || String(err));
+      }
+    }));
+    const rename = btn('btn ghost block', 'Rename me', () => nameSheet('Your name', personName() || '', async (name) => {
+      try {
+        await store.saveProfile(store.profile, name);
+        await loadPeople();
+        render();
+      } catch (err) {
+        alertSheet('Could not rename', err.message || String(err));
+      }
+    }));
+    if (people?.mode !== 'header') panel.append(add, rename);
+  });
+}
+
+function nameSheet(title, current, onSave) {
+  openSheet(title, (panel) => {
+    const input = el('input', 'text-input');
+    input.placeholder = 'Name';
+    input.value = current;
+    input.maxLength = 40;
+    input.autocapitalize = 'words';
+    const go = btn('btn primary block', 'Save', () => {
+      const name = input.value.trim();
+      if (!name) { input.focus(); return; }
+      closeSheet();
+      onSave(name);
+    });
+    input.onkeydown = (ev) => { if (ev.key === 'Enter') go.click(); };
+    panel.append(input, go);
+    setTimeout(() => input.focus(), 250);
+  });
+}
+
+function renderPeopleCard() {
+  const card = settingsCard('People');
+  const name = personName();
+  if (!store.serverUrl) {
+    card.appendChild(el('div', 'card-note', 'Set up sync below and several people can keep their own log on the same server.'));
+    return card;
+  }
+  if (people?.mode === 'header') {
+    card.appendChild(el('div', 'card-note', `Signed in as ${name || 'you'}. Your server's login decides whose log this is.`));
+    return card;
+  }
+  const row = btn('list-row', null, openPeopleSheet);
+  row.innerHTML = `<span class="avatar small c-blue"><span>${esc(initials(name || 'Me'))}</span></span>`
+    + `<span class="grow"><b>${esc(name || 'Me')}</b><span>${people ? `${people.profiles.length} ${people.profiles.length === 1 ? 'person' : 'people'} on this server` : 'This device\'s person'}</span></span>`
+    + `<span class="list-chev">${ICONS.next}</span>`;
+  card.appendChild(row);
+  return card;
+}
+
 /* ---------- Calendar ----------------------------------------------------- */
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -1721,18 +1857,22 @@ function sessionStarted(week, dayIndex) {
  * latest finished workout. A skipped day does not hold everything back.
  */
 function nextWorkout() {
-  const n = days().length;
+  const all = days();
+  const n = all.length;
+  if (!all.some((d) => d.lifts.length)) return null;
   let lastDone = -1;
   for (let w = 1; w <= E.TOTAL_WEEKS; w++) {
     for (let i = 0; i < n; i++) {
       const idx = (w - 1) * n + i;
+      if (!all[i].lifts.length) continue;  // nothing programmed that day yet
       if (sessionStarted(w, i) && !sessionDone(w, i)) return { week: w, dayIndex: i, inProgress: true };
       if (sessionDone(w, i)) lastDone = idx;
     }
   }
-  const nextIdx = lastDone + 1;
-  if (nextIdx >= E.TOTAL_WEEKS * n) return null;
-  return { week: Math.floor(nextIdx / n) + 1, dayIndex: nextIdx % n, inProgress: false };
+  for (let idx = lastDone + 1; idx < E.TOTAL_WEEKS * n; idx++) {
+    if (all[idx % n].lifts.length) return { week: Math.floor(idx / n) + 1, dayIndex: idx % n, inProgress: false };
+  }
+  return null;
 }
 
 function goToDay(week, dayIndex) {
@@ -1910,7 +2050,7 @@ function renderHome(root) {
     const stats = summariseSession(w, i);
     t.innerHTML = `<span class="muted">${esc(date ? fmtDate(date, { weekday: 'short' }) : (state.config.schedule[i] || ''))}</span>`
       + `<b>${esc(d.name)}</b>`
-      + `<small>${done ? `✓ ${stats.setsDone} sets` : isNext ? 'Up next' : stats.setsDone ? `${stats.setsDone} sets so far` : 'Planned'}</small>`;
+      + `<small>${!d.lifts.length ? 'No lifts set' : done ? `✓ ${stats.setsDone} sets` : isNext ? 'Up next' : stats.setsDone ? `${stats.setsDone} sets so far` : 'Planned'}</small>`;
     tiles.appendChild(t);
   });
   root.appendChild(tiles);
@@ -1923,7 +2063,7 @@ function renderHome(root) {
   cyc.appendChild(head);
   const bar = el('div', 'cycle-bar');
   for (let x = 1; x <= E.TOTAL_WEEKS; x++) {
-    const allDone = days().every((_, i) => sessionDone(x, i));
+    const allDone = days().every((d, i) => !d.lifts.length || sessionDone(x, i));
     const seg = el('span', `${allDone ? 'done' : x === w ? 'now' : ''}${E.isDeloadWeek(x) ? ' deload' : ''}`);
     seg.title = `Week ${x}`;
     bar.appendChild(seg);
@@ -2643,6 +2783,7 @@ function renderSettings(root) {
   }));
   root.appendChild(cues);
 
+  root.appendChild(renderPeopleCard());
   root.appendChild(renderSyncCard());
 
   const data = settingsCard('Data');
@@ -2706,6 +2847,7 @@ function syncSummary() {
   if (s.syncing) return { text: 'Syncing…', cls: 'busy' };
   if (!s.online) return { text: s.pending ? `Offline · ${s.pending}` : 'Offline', cls: 'warn' };
   if (s.needsSignIn) return { text: 'Sign in', cls: 'warn' };
+  if (s.mismatch) return { text: 'Wrong person', cls: 'warn' };
   if (s.error) return { text: 'Sync failed', cls: 'warn' };
   if (s.pending) return { text: `${s.pending} pending`, cls: 'busy' };
   return { text: 'Synced', cls: 'ok' };
@@ -3276,7 +3418,9 @@ async function boot() {
   });
 
   // First sync, then a slow poll so a desktop left open picks up phone edits.
-  store.sync().then(afterRemoteChange).catch(() => {});
+  store.sync().then(afterRemoteChange).catch(() => {})
+    .then(loadPeople)
+    .then((p) => { if (p && !$('#sheet').classList.contains('open')) render(); });
   setInterval(() => store.sync().catch(() => {}), 60_000);
 
   // Service workers are unavailable inside the Claude artifact frame; this is
