@@ -905,9 +905,17 @@ function renderExercisePage(root) {
     n.innerHTML = `<span>${esc(nextUp.optional ? 'Upper back' : nextUp.name)}</span>${ICONS.next}`;
     nav.appendChild(n);
   } else {
-    nav.appendChild(btn('btn cta', 'Back to the day', () => { view = 'today'; render(); window.scrollTo(0, 0); }));
+    nav.appendChild(btn('btn ghost', 'Back to the day', () => { view = 'today'; render(); window.scrollTo(0, 0); }));
   }
   root.appendChild(nav);
+
+  // Everything programmed is done: wrapping up is the obvious next step.
+  const session = ensureSession(week, activeDay);
+  if (!session.finishedAt && !nextItem(items) && items.some((x) => x.done > 0)) {
+    const fin = btn('btn cta', null, () => toggleFinish(week, activeDay));
+    fin.innerHTML = `${ICONS.check}<span>Finish workout</span>`;
+    root.appendChild(fin);
+  }
 }
 
 function renderLiftPage(root, title, week, it) {
@@ -929,7 +937,16 @@ function renderLiftPage(root, title, week, it) {
     () => openNoteSheet(week, activeDay, liftId)));
   root.appendChild(tools);
 
-  root.appendChild(sbsSaysCard(liftId, week, plan));
+  // Before the first set, the plan and the warm-up lead. Once lifting, the
+  // sets move to the top where the thumb is, and the plan drops below them.
+  const started = entry.sets.some((x) => x.done);
+  if (!started) {
+    root.appendChild(sbsSaysCard(liftId, week, plan));
+    // Main lifts only: auxiliaries are often dumbbells or machines, where a
+    // barbell ramp makes no sense.
+    const warm = E.isMainLift(liftId) ? warmupCard(liftId, plan.weight) : null;
+    if (warm) root.appendChild(warm);
+  }
   if (entry.notes) root.appendChild(el('div', 'ex-note', entry.notes));
 
   const list = el('section', `sets-list c-${it.color}`);
@@ -955,6 +972,7 @@ function renderLiftPage(root, title, week, it) {
   add.innerHTML = `Add set ${ICONS.plus}`;
   root.appendChild(add);
 
+  if (started) root.appendChild(sbsSaysCard(liftId, week, plan));
   renderLiftHistory(root, liftId, week);
 }
 
@@ -989,6 +1007,52 @@ function sbsSaysCard(liftId, week, plan) {
   if (prev) {
     card.appendChild(el('div', 'sbs-prev',
       `Week ${prev.week}: ${prev.reps} reps at ${fmtWeight(prev.weight)} against a target of ${prev.target}.`));
+  }
+  return card;
+}
+
+const warmupOpen = new Set();
+
+/**
+ * Warm-up ramp to the working weight. Not part of SBS, which leaves warm-ups
+ * to you; this is the usual bar, then roughly 50 / 70 / 85% with falling reps.
+ */
+function warmupSets(weight) {
+  const bar = Number(state.profile.barWeight) || 0;
+  const step = Number(state.profile.rounding) || 2.5;
+  const out = [];
+  if (weight - bar >= 10) out.push({ weight: bar, reps: 10 });
+  for (const [pct, reps] of [[0.5, 5], [0.7, 3], [0.85, 2]]) {
+    const w = E.mround(weight * pct, step);
+    if (w > bar && w < weight && !out.some((x) => x.weight === w)) out.push({ weight: w, reps });
+  }
+  return out;
+}
+
+function warmupCard(liftId, weight) {
+  const sets = warmupSets(weight);
+  if (!sets.length) return null;
+  const open = warmupOpen.has(liftId);
+  const card = el('section', 'card warmup');
+  const head = btn('warmup-head', null, () => {
+    if (open) warmupOpen.delete(liftId); else warmupOpen.add(liftId);
+    render();
+  });
+  head.setAttribute('aria-expanded', String(open));
+  head.innerHTML = `<span class="grow"><b>Warm-up</b><span>${sets.map((x) => fmtNum(x.weight)).join(' → ')} ${esc(state.profile.units)}</span></span>`
+    + `<span class="chev${open ? ' up' : ''}">${ICONS.chevron}</span>`;
+  card.appendChild(head);
+  if (open) {
+    const list = el('div', 'warmup-list');
+    for (const x of sets) {
+      const per = x.weight > (Number(state.profile.barWeight) || 0)
+        ? `${fmtNum((x.weight - (Number(state.profile.barWeight) || 0)) / 2)} ${state.profile.units} / side` : 'empty bar';
+      const row = el('div', 'warmup-row');
+      row.innerHTML = `<b>${x.reps} × ${fmtNum(x.weight)} <small>${esc(state.profile.units)}</small></b><span>${esc(per)}</span>`;
+      list.appendChild(row);
+    }
+    card.appendChild(list);
+    card.appendChild(el('div', 'card-note', 'A suggestion, not part of SBS, and not logged.'));
   }
   return card;
 }
