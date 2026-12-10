@@ -1,0 +1,110 @@
+/* ============================================================================
+   Demo store, for the design-review build only (see build-artifact.js).
+
+   Replaces SBSStore.Store with one that keeps everything in memory and starts
+   from five and a bit weeks of made-up training. Every number here is
+   synthetic: round starting maxes and a fixed pattern of reps over target.
+   It is never loaded by the real app.
+   ========================================================================= */
+(function () {
+  'use strict';
+  const E = window.SBSEngine;
+
+  const START = {
+    squat: 100, bench: 70, deadlift: 120, ohp: 45,
+    squatAux1: 150, squatAux2: 90, benchAux1: 55, benchAux2: 25, deadliftAux: 90, ohpAux: 18
+  };
+  // Reps beyond the target on each week's last set, cycled per lift.
+  const OVER = {
+    squat: [2, 1, 3, 0, 2], bench: [1, 0, 2, -1, 1], deadlift: [3, 2, 2, 1, 4], ohp: [0, 1, -1, 0, 1],
+    squatAux1: [2, 3, 1, 2, 2], squatAux2: [1, 1, 0, 2, 1], benchAux1: [1, 2, 1, 0, 2],
+    benchAux2: [0, 1, 2, 1, 0], deadliftAux: [2, 1, 1, 3, 1], ohpAux: [1, 0, 1, 1, 2]
+  };
+  const DAYS_DONE_IN_LAST_WEEK = 1;
+  const WEEKS_DONE = 5;
+  const WD = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+
+  function build(defaults) {
+    const s = JSON.parse(JSON.stringify(defaults));
+    s.config.frequency = '3x';
+    s.config.sets = 4;
+    // No on-ramp in the demo, so every target is the workbook's own.
+    s.config.ramp.enabled = false;
+    s.config.mainLiftFloorRir = 0;
+    s.config.schedule = ['Mon', 'Wed', 'Fri'];
+    for (const slot of E.ALL_SLOTS) {
+      s.config.lifts[slot.id] = { name: slot.defaultName, startTm: START[slot.id], sets: null };
+    }
+
+    // Week 1 began on the Monday five weeks before this one.
+    const monday = new Date();
+    monday.setHours(0, 0, 0, 0);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) - 7 * WEEKS_DONE);
+    s.cycle.startedOn = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+    s.cycle.currentWeek = WEEKS_DONE + 1;
+
+    const split = E.SPLITS['3x'];
+    const tm = { ...START };
+    const ub = ['Chest supported rows', 'Pull-ups', 'Barbell rows'];
+    for (let w = 1; w <= WEEKS_DONE + 1; w++) {
+      split.forEach((day, d) => {
+        if (w === WEEKS_DONE + 1 && d >= DAYS_DONE_IN_LAST_WEEK) return;
+        const t0 = new Date(monday);
+        t0.setDate(t0.getDate() + (w - 1) * 7 + WD[s.config.schedule[d]]);
+        t0.setHours(18, 0, 0, 0);
+        let t = t0.getTime();
+        const tick = () => (t += 3 * 60000);
+        const session = { startedAt: t, finishedAt: null, lifts: {}, upperBack: null, accessories: [], notes: '' };
+        for (const id of day.lifts) {
+          const isAux = !E.isMainLift(id);
+          const plan = E.prescribe({ trainingMax: tm[id], week: w, isAux, sets: 4, rounding: 2.5 });
+          const sets = plan.sets.map((p) => {
+            let reps = p.targetReps;
+            if (p.kind === 'repout') reps = Math.max(1, p.targetReps + OVER[id][(w - 1) % 5]);
+            return { weight: p.weight, reps, done: true, at: tick() };
+          });
+          session.lifts[id] = { sets, single8: null, notes: '' };
+          const last = plan.sets[plan.sets.length - 1];
+          if (last.kind === 'repout') {
+            tm[id] = E.nextTrainingMax({ trainingMax: tm[id], week: w, repsAchieved: sets[sets.length - 1].reps, repOutTarget: last.targetReps }).trainingMax;
+          }
+        }
+        const ubName = ub[d % ub.length];
+        const ubWeight = ubName === 'Pull-ups' ? 0 : 50 + 2.5 * (w - 1);
+        session.upperBack = {
+          name: ubName,
+          sets: [0, 1, 2].map((i) => ({ weight: ubWeight, reps: 10 - i + (w % 2), done: true, at: tick() }))
+        };
+        if (d === 1) {
+          session.accessories.push({
+            name: 'Lateral raises',
+            sets: [0, 1, 2].map(() => ({ weight: 10, reps: 12 + Math.min(4, w), done: true, at: tick() }))
+          });
+        }
+        session.finishedAt = tick();
+        if (w === 3 && d === 2) session.notes = 'Grip went before the legs on the last set.';
+        s.sessions[`${w}-${d}`] = session;
+      });
+    }
+    return s;
+  }
+
+  class DemoStore {
+    constructor() { this.serverUrl = ''; this.listeners = new Set(); this.state = null; }
+    onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+    status() {
+      return { configured: false, online: true, pending: 0, syncing: false, lastSyncAt: null, error: null, needsSignIn: false };
+    }
+    async init(defaults) { this.defaults = defaults; this.state = build(defaults); return this.state; }
+    async persist(state) { this.state = state; }
+    async sync() { return null; }
+    toState() { return this.state; }
+    exportAll() { return { demo: true, state: this.state }; }
+    async importAll() { throw new Error('Import is off in the demo.'); }
+    async wipeLocal() { this.state = build(this.defaults); }
+    async setServerUrl(url) { this.serverUrl = ''; }
+    async testServer() { throw new Error('The demo has no server.'); }
+  }
+
+  window.SBSStore.Store = DemoStore;
+})();
