@@ -9,7 +9,7 @@
    ========================================================================= */
 
 // v3 purged stale API responses; v4 shipped sign-in handling; v5 the redesign; v6 the bundled font and exercise pages.
-const CACHE = 'sbs-hypertrophy-v9';
+const CACHE = 'sbs-hypertrophy-v10';
 const SHELL = [
   './',
   './index.html',

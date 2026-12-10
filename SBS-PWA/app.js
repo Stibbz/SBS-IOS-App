@@ -568,6 +568,9 @@ function syncPillButton() {
 }
 
 function hrButton() {
+  // iOS Safari has no Web Bluetooth, so on the phone this would be a button
+  // that only ever explains why it can't work. Settings still has the strap.
+  if (!hr.connected && !H.bluetoothAvailability().usable) return document.createDocumentFragment();
   const b = btn('round-btn', null, openHrSheet);
   b.innerHTML = ICONS.heart;
   if (hr.connected) b.classList.add('hr-on');
@@ -874,7 +877,10 @@ function renderExercisePage(root) {
   back.innerHTML = ICONS.back;
   back.setAttribute('aria-label', 'Back to the day');
   bar.appendChild(back);
-  bar.appendChild(el('span', 'topbar-note', `${days()[activeDay].name} · ${idx + 1} of ${items.length}`));
+  const sess = state.sessions[sessionKey(week, activeDay)];
+  const mins = sess?.startedAt && !sess.finishedAt ? Math.floor((Date.now() - sess.startedAt) / 60000) : null;
+  bar.appendChild(el('span', 'topbar-note',
+    `${days()[activeDay].name} · ${idx + 1} of ${items.length}${mins != null && mins < 600 ? ` · ${mins} min` : ''}`));
   bar.appendChild(el('span', 'spacer'));
   bar.appendChild(syncPillButton());
   bar.appendChild(hrButton());
@@ -2087,6 +2093,7 @@ function renderHome(root) {
       }
       card.appendChild(row);
     }
+    card.appendChild(el('div', 'next-extra', '+ upper back and any accessories you add'));
     const go = btn('btn cta', null, () => {
       primeAudio();
       viewWeek = next.week;
@@ -2749,6 +2756,8 @@ function renderSetup(root) {
 
 function renderSettings(root) {
   header(root, { eyebrow: 'Cycle, lifts, strap and sync', title: 'Settings' });
+  // Only worth the top spot once there is someone to switch to.
+  if (people && people.profiles.length > 1) root.appendChild(renderPeopleCard());
 
   const cycle = settingsCard('Cycle');
   const weekItems = [];
@@ -2757,8 +2766,8 @@ function renderSettings(root) {
     state.cycle.currentWeek = w; viewWeek = null; save(); render();
   })));
   // Dates on Home come from this and the weekday schedule.
-  const startDay = Math.round(new Date(`${state.cycle.startedOn}T12:00:00Z`).getTime() / DAY_MS);
-  cycle.appendChild(formRow('Week 1 started', stepper(Number.isFinite(startDay) ? startDay : Math.round(Date.now() / DAY_MS), {
+  const startDay = Math.floor(new Date(`${state.cycle.startedOn}T00:00:00Z`).getTime() / DAY_MS);
+  cycle.appendChild(formRow('Week 1 started', stepper(Number.isFinite(startDay) ? startDay : Math.floor(Date.now() / DAY_MS), {
     step: 1,
     fmt: (v) => new Date(v * DAY_MS).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }),
     onChange: (v) => { state.cycle.startedOn = new Date(v * DAY_MS).toISOString().slice(0, 10); save(); }
@@ -2847,7 +2856,7 @@ function renderSettings(root) {
   }));
   root.appendChild(cues);
 
-  root.appendChild(renderPeopleCard());
+  if (!(people && people.profiles.length > 1)) root.appendChild(renderPeopleCard());
   root.appendChild(renderSyncCard());
 
   const data = settingsCard('Data');
