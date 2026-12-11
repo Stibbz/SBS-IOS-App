@@ -1135,3 +1135,23 @@ body.dragging { overflow: hidden; }
 .toast { position: fixed; left: 50%; bottom: calc(var(--nav-h) + 16px); transform: translateX(-50%); z-index: 95; background: var(--white);
   color: var(--on-white); padding: 10px 16px; border-radius: 999px; font-weight: 600; font-size: 0.9rem; transition: opacity 0.4s; white-space: nowrap; }
 .toast.out { opacity: 0; }
+.plan-day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.plan-day-count { font-size: 0.78rem; color: var(--ink-faint); }
+.plan-day.has-warn .plan-day-head .eyebrow { color: var(--yellow); }
+.plan-lift.main .plan-lift-name b { color: var(--ink); }
+.plan-lift.flag { box-shadow: inset 3px 0 0 var(--yellow); padding-left: 8px; }
+.plan-lift.flag .plan-lift-name span { color: var(--yellow); }
+.day-warn { font-size: 0.84rem; border-radius: var(--r-sm); padding: 8px 10px; margin: 2px 0 10px; }
+.day-warn.warn { background: rgba(245, 196, 81, 0.12); color: #f3dc9a; }
+.day-warn.info { background: var(--raised); color: var(--ink-dim); }
+.balance-row.low .balance-bar i { background: var(--yellow); }
+.balance-row.low b { color: var(--yellow); }
+.balance-row.ok .balance-bar i { background: var(--done); }
+.advice { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.advice-item { font-size: 0.86rem; border-radius: var(--r-sm); padding: 9px 10px; }
+.advice-item.warn { background: rgba(245, 196, 81, 0.12); color: #f3dc9a; }
+.advice-item.info { background: var(--raised); color: var(--ink-dim); }
+.advice-item.good { background: rgba(69, 196, 134, 0.12); color: #a9e8c8; margin-top: 8px; }
+.advice-item .chip-row { margin-top: 8px; }
+.advice-item .chip-btn { min-height: 32px; font-size: 0.82rem; }
+.plan-lift-name b .chev { margin-left: 6px; }
