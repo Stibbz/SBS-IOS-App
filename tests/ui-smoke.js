@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+/*
+ * UI smoke test on the demo build: synthetic data, no server, no network.
+ *
+ *   node SBS-PWA/demo/build-artifact.js > /tmp/sbs-demo.html
+ *   node tests/ui-smoke.js /tmp/sbs-demo.html
+ *
+ * Needs Playwright with Chromium (`npm i -g playwright` or a preinstalled
+ * copy). Not run in CI, which deliberately installs nothing; run it before
+ * pushing UI changes. Exits non-zero on the first failed check or on any
+ * page error.
+ */
+'use strict';
+const path = require('node:path');
+const { chromium, devices } = require('playwright');
+
+const file = path.resolve(process.argv[2] || '/tmp/sbs-demo.html');
+let failures = 0;
+const ok = (cond, label) => {
+  console.log(`${cond ? 'ok  ' : 'FAIL'} ${label}`);
+  if (!cond) failures++;
+};
+
+(async () => {
+  const browser = await chromium.launch();
+  const page = await (await browser.newContext({ ...devices['iPhone 13'] })).newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto(`file://${file}`);
+  await page.waitForTimeout(500);
+  const text = (sel) => page.textContent(sel);
+  const home = () => page.evaluate(() => { view = 'home'; render(); });
+
+  // Fill weeks 1..upto: every set at its prescription, last sets one over target.
+  await page.evaluate(() => {
+    window.fillWeeks = (upto, skip = []) => {
+      state.sessions = {};
+      for (let w = 1; w <= upto; w++) {
+        if (skip.includes(w)) continue;
+        days().forEach((day, d) => {
+          const sess = { startedAt: Date.now(), finishedAt: Date.now() + 1, lifts: {}, upperBack: null, accessories: [], notes: '' };
+          state.sessions[`${w}-${d}`] = sess;
+          for (const id of day.lifts) {
+            invalidateTm();
+            const plan = liftPlan(id, w);
+            sess.lifts[id] = {
+              sets: plan.sets.map((s) => ({ weight: s.weight, reps: s.kind === 'repout' ? s.targetReps + 1 : s.targetReps, done: true, at: Date.now() })),
+              single8: null, notes: ''
+            };
+          }
+        });
+      }
+      invalidateTm();
+    };
+  });
+
+  // Demo state: five weeks and Day 1 of week 6 done.
+  ok((await text('.next-title')) === 'Day 2 · Week 6', 'Home shows the next workout');
+
+  await page.click('text=Start workout');
+  ok((await text('h1')) === 'Bench Press', 'Start opens the first exercise');
+  ok(await page.locator('.sbs-says').count() === 1, 'SBS says card before the first set');
+  for (const n of [1, 2, 3]) await page.click(`button[aria-label="Log set ${n}"]`);
+  await page.click('button[aria-label="Log last set"]');
+  ok(await page.locator('.sheet.open').count() === 1, 'Last set asks for reps');
+  await page.click('.sheet .rep.target');
+  await page.click('.sheet button.btn.big');
+  ok(await page.locator('.set.is-done').count() === 4, 'Four sets logged');
+
+  await home();
+  await page.locator('.link-btn', { hasText: /^All \d/ }).click();
+  ok((await text('h1')) === 'Workouts', 'Workouts list opens');
+
+  // Deload week next
+  await page.evaluate(() => fillWeeks(6));
+  await home();
+  ok((await text('.next-title')) === 'Day 1 · Week 7', 'Deload week comes next after week 6');
+  ok((await page.textContent('.next-card')).includes('Deload'), 'Next card flags the deload');
+
+  // A missed week does not hold the cycle back
+  await page.evaluate(() => fillWeeks(10, [9]));
+  await home();
+  ok((await text('.next-title')) === 'Day 1 · Week 11', 'Skipped week 9 does not block week 11');
+  ok(/^(TODAY|TOMORROW|IN \d+ DAYS)$/.test(await page.textContent('.next-card .tag')), 'Next date is today or later');
+
+  // End of the cycle
+  await page.evaluate(() => fillWeeks(21));
+  await home();
+  ok((await text('.next-title')) === 'All 21 weeks done', 'Cycle complete after week 21');
+  await page.evaluate(() => { openSummary(21, 2); });
+  ok((await text('h1')) === 'Workout complete', 'Week 21 summary renders');
+  await page.evaluate(() => { view = 'lift'; activeLift = 'bench'; render(); });
+  ok((await text('h1')) === 'Bench Press', 'Lift page renders at cycle end');
+
+  // Guard rails
+  await page.evaluate(() => { view = 'settings'; render(); });
+  await page.click('.formrow:has(.lbl:text-is("Training days")) button');
+  await page.click('.sheet .pick >> nth=2');
+  ok((await text('.sheet h2')) === 'Change training days mid-cycle?', 'Split change asks first');
+  await page.click('.sheet .btn.ghost');
+
+  // Nothing logged
+  await page.evaluate(() => { state.sessions = {}; invalidateTm(); });
+  await home();
+  ok((await text('.next-title')) === 'Day 1 · Week 1', 'Empty log starts at week 1');
+  await page.evaluate(() => { view = 'progress'; render(); });
+  ok(await page.locator('.insight').count() > 0, 'Progress renders with no data');
+
+  ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
+  await browser.close();
+  process.exit(failures ? 1 : 0);
+})().catch((err) => { console.error(err); process.exit(1); });

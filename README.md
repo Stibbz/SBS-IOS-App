@@ -127,6 +127,13 @@ node -e "require('./SBS-PWA/engine.js').selfTest().forEach(f => console.log(f))"
 
 Silence means all 48 assertions passed.
 
+For a UI check on synthetic data (needs Playwright with Chromium; CI does not run it):
+
+```powershell
+node SBS-PWA/demo/build-artifact.js > demo.html
+node tests/ui-smoke.js demo.html
+```
+
 For the iPhone, see [SBS-PWA/README.md](SBS-PWA/README.md). In short: load it from the
 sync server over HTTPS, add it to the home screen, and expect no heart-rate strap in
 Safari, which has no Web Bluetooth.

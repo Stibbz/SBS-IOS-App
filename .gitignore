@@ -28,6 +28,9 @@
 !/server/
 !/server/**
 
+!/tests/
+!/tests/**
+
 !/SBS-App/
 !/SBS-App/**
 
