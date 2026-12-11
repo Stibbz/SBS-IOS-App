@@ -79,7 +79,7 @@ screen and synced to a server on the home LAN. A native iPhone app exists but is
 | --- | --- |
 | SBS engine | Working, 197 assertions passing against the spreadsheet |
 | PWA — logging, rest timers, progress | Working, verified in a browser |
-| Sync server | Working. Push/pull, incremental sync, stale-write rejection, path traversal all tested. **Deployed** on the always-on home server |
+| Sync server | Working. Push/pull, incremental sync, per-set merge across devices, version history and restore, path traversal all tested. **Deployed** on the always-on home server |
 | Cross-device sync | Working. Verified: data survives wiping a device and comes back from the server |
 | Offline logging | Working. Verified: a session logged with no connectivity queues and pushes on reconnect |
 | Offline caching (service worker) | Working in desktop Chromium. **Needs HTTPS on the server before it can work on the iPhone** |

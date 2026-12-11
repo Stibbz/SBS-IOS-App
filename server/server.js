@@ -22,11 +22,14 @@
        X-SBS-Profile. Convenient for a household, but it is a choice, not a
        security boundary: anyone who can reach the server can pick any profile.
 
-   SYNC MODEL: per-document last-write-wins on a client-supplied `updatedAt`.
-   Documents are `config` and `session:<week>-<day>`. Per-document rather than
-   whole-file, so logging on the phone cannot clobber an edit made on the
-   desktop. Safe here because a given session is only ever edited on one device
-   at a time in practice.
+   SYNC MODEL: nothing is thrown away. Documents are `config` and
+   `session:<week>-<day>`. The server, not a phone's clock, orders them: each
+   write gets the next `rev`, and a device pushes the rev it last saw
+   (`baseRev`). A push on top of the current rev is taken as is. A push on top
+   of an older one means two copies drifted apart: a workout is merged set by
+   set (a set logged on either device is kept; an edit to the same set goes to
+   the later one), and config takes the newer push. Either way the copy being
+   replaced goes into doc_history first, and any version can be restored.
    ========================================================================= */
 
 'use strict';
@@ -74,6 +77,20 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS user_docs_rev ON user_docs(user, rev);
 
+  -- Every copy a write replaced: (user, id, rev) is the version that was
+  -- replaced, replaced_at and replaced_by say when and by which device.
+  CREATE TABLE IF NOT EXISTS doc_history (
+    user         TEXT NOT NULL,
+    id           TEXT NOT NULL,
+    rev          INTEGER NOT NULL,
+    body         TEXT NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    device       TEXT,
+    replaced_at  INTEGER NOT NULL,
+    replaced_by  TEXT,
+    PRIMARY KEY (user, id, rev)
+  );
+
   CREATE TABLE IF NOT EXISTS profiles (
     id          TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
@@ -101,6 +118,12 @@ db.exec(`
   }
 })();
 
+// Which device wrote the current copy: decides when a replaced copy is worth keeping.
+(function addDeviceColumn() {
+  const cols = db.prepare('PRAGMA table_info(user_docs)').all().map((c) => c.name);
+  if (!cols.includes('device')) db.exec('ALTER TABLE user_docs ADD COLUMN device TEXT');
+})();
+
 function nextRev() {
   // One monotonic counter for the whole store. Clients pull "everything since
   // rev N", so this is what makes an incremental sync possible.
@@ -119,13 +142,115 @@ function currentRev() {
 const selectSince = db.prepare(
   'SELECT id, body, updated_at AS updatedAt, rev FROM user_docs WHERE user = ? AND rev > ? ORDER BY rev'
 );
-const selectOne = db.prepare('SELECT id, body, updated_at AS updatedAt, rev FROM user_docs WHERE user = ? AND id = ?');
+const selectOne = db.prepare('SELECT id, body, updated_at AS updatedAt, rev, device FROM user_docs WHERE user = ? AND id = ?');
 const upsertDoc = db.prepare(`
-  INSERT INTO user_docs (user, id, body, updated_at, rev) VALUES (?, ?, ?, ?, ?)
+  INSERT INTO user_docs (user, id, body, updated_at, rev, device) VALUES (?, ?, ?, ?, ?, ?)
   ON CONFLICT(user, id) DO UPDATE SET body = excluded.body,
                                       updated_at = excluded.updated_at,
-                                      rev = excluded.rev
+                                      rev = excluded.rev,
+                                      device = excluded.device
 `);
+const insertHistory = db.prepare(`
+  INSERT OR IGNORE INTO doc_history (user, id, rev, body, updated_at, device, replaced_at, replaced_by)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`);
+const selectHistory = db.prepare(`
+  SELECT rev, body, updated_at AS updatedAt, device, replaced_at AS replacedAt, replaced_by AS replacedBy
+  FROM doc_history WHERE user = ? AND id = ? ORDER BY rev DESC LIMIT ?
+`);
+const selectVersion = db.prepare('SELECT rev, body, updated_at AS updatedAt FROM doc_history WHERE user = ? AND id = ? AND rev = ?');
+const pruneHistory = db.prepare(`
+  DELETE FROM doc_history WHERE user = ? AND id = ? AND rev NOT IN
+    (SELECT rev FROM doc_history WHERE user = ? AND id = ? ORDER BY rev DESC LIMIT ?)
+`);
+
+/* A device saving its own copy every few seconds mid-workout would fill the
+   history with near-identical versions. The replaced copy is kept whenever
+   another device wrote it, or when it is over 10 minutes old; a device's own
+   copy from moments ago is not. The newest 200 versions of a document stay. */
+const HISTORY_GAP_MS = 10 * 60 * 1000;
+const HISTORY_KEEP = 200;
+
+function archive(user, existing, replacedBy, now, force) {
+  if (!existing) return;
+  const sameDevice = existing.device && replacedBy && existing.device === replacedBy;
+  if (!force && sameDevice && now - existing.updatedAt < HISTORY_GAP_MS) return;
+  insertHistory.run(user, existing.id, existing.rev, existing.body, existing.updatedAt, existing.device || null, now, replacedBy || null);
+  pruneHistory.run(user, existing.id, user, existing.id, HISTORY_KEEP);
+}
+
+/* --------------------------------------------------------------------------
+   Merging two copies of a workout
+   Sets have no ids; a set is its position in its list. Each change on a
+   device stamps the set (or the exercise, or the workout) with `m`, its
+   time of change, so the merge can tell which side touched what last. Lists
+   are merged position by position and accessories by name, so a set or an
+   exercise that exists on either side survives. A removed set can come back
+   after a conflict; it is never the other way round.
+   -------------------------------------------------------------------------- */
+
+const stamp = (x) => Number(x?.m ?? x?.at ?? 0) || 0;
+const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+
+function mergeSets(a = [], b = []) {
+  const out = [];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i], y = b[i];
+    if (!x || !y) { out.push(x || y); continue; }
+    const sx = stamp(x), sy = stamp(y);
+    if (sx !== sy) { out.push(sx > sy ? x : y); continue; }
+    // Same stamp (or none): a logged set beats an empty one.
+    out.push(y.done && !x.done ? y : x);
+  }
+  return out;
+}
+
+/** An exercise: its own fields from whichever side changed it last, its sets merged. */
+function mergeHolder(a, b) {
+  if (!isObj(a)) return b;
+  if (!isObj(b)) return a;
+  const newer = stamp(b) > stamp(a) ? b : a;
+  const out = { ...(newer === a ? b : a), ...newer };
+  out.sets = mergeSets(a.sets, b.sets);
+  out.m = Math.max(stamp(a), stamp(b)) || undefined;
+  return out;
+}
+
+function mergeSession(server, client) {
+  if (!isObj(server)) return client;
+  if (!isObj(client)) return server;
+  const newer = stamp(client) >= stamp(server) ? client : server;
+  const older = newer === client ? server : client;
+  const out = { ...older, ...newer };
+  out.m = Math.max(stamp(server), stamp(client)) || undefined;
+  // Finished stays finished: a workout ended on one device is not reopened by the other.
+  out.finishedAt = newer.finishedAt ?? older.finishedAt ?? null;
+  out.startedAt = Math.min(...[server.startedAt, client.startedAt].filter((v) => Number(v) > 0)) || null;
+  out.lifts = {};
+  for (const id of new Set([...Object.keys(server.lifts || {}), ...Object.keys(client.lifts || {})])) {
+    out.lifts[id] = mergeHolder(server.lifts?.[id], client.lifts?.[id]);
+  }
+  if (server.upperBack || client.upperBack) {
+    const a = server.upperBack, b = client.upperBack;
+    // A different exercise picked on each side: the later pick, with every logged set kept on it.
+    out.upperBack = mergeHolder(a, b);
+  }
+  const acc = [];
+  const byName = new Map();
+  for (const x of [...(server.accessories || []), ...(client.accessories || [])]) {
+    if (!isObj(x)) continue;
+    const key = String(x.name || '');
+    if (byName.has(key)) {
+      const i = byName.get(key);
+      acc[i] = mergeHolder(acc[i], x);
+    } else {
+      byName.set(key, acc.length);
+      acc.push(x);
+    }
+  }
+  out.accessories = acc;
+  return out;
+}
 
 // Cycle 1 keeps "session:week-day"; later cycles prefix the cycle: "session:c2:week-day".
 const VALID_ID = /^(config|session:(c\d{1,3}:)?\d{1,2}-\d{1,2})$/;
@@ -194,20 +319,24 @@ function pull(user, since) {
   const docs = selectSince.all(user, Number.isFinite(since) ? since : 0).map((r) => ({
     id: r.id,
     body: JSON.parse(r.body),
-    updatedAt: r.updatedAt
+    updatedAt: r.updatedAt,
+    rev: r.rev
   }));
   return { rev: currentRev(), docs };
 }
 
 /**
- * Apply incoming documents. A document is written only when its `updatedAt`
- * is newer than the copy already held; anything older comes back in
- * `rejected` with the server's version so the client can reconcile rather
- * than silently lose the edit.
+ * Apply incoming documents, per the SYNC MODEL note at the top. Nothing is
+ * refused for being old: it is merged, or it replaces the current copy after
+ * that copy is filed in doc_history. `applied` lists what was taken as sent,
+ * with its new rev; `merged` carries the server's merged copy back, which the
+ * device takes in place of its own.
  */
-function push(user, incoming) {
+function push(user, incoming, device) {
   const applied = [];
+  const merged = [];
   const rejected = [];
+  const now = Date.now();
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -222,17 +351,30 @@ function push(user, incoming) {
         continue;
       }
       const existing = selectOne.get(user, doc.id);
-      if (existing && existing.updatedAt >= updatedAt) {
-        rejected.push({
-          id: doc.id,
-          reason: 'stale',
-          serverUpdatedAt: existing.updatedAt,
-          serverBody: JSON.parse(existing.body)
-        });
+      const body = doc.body ?? null;
+      const base = doc.baseRev == null ? null : Number(doc.baseRev);
+      // On top of the current copy (or a brand-new document): take it as sent.
+      if (!existing || (base != null && base === existing.rev)) {
+        archive(user, existing, device, now, false);
+        const rev = nextRev();
+        upsertDoc.run(user, doc.id, JSON.stringify(body), updatedAt, rev, device || null);
+        applied.push({ id: doc.id, rev });
         continue;
       }
-      upsertDoc.run(user, doc.id, JSON.stringify(doc.body ?? null), updatedAt, nextRev());
-      applied.push(doc.id);
+      // The copies drifted apart. A workout merges; config goes to the newer push.
+      const current = JSON.parse(existing.body);
+      if (JSON.stringify(current) === JSON.stringify(body)) {
+        applied.push({ id: doc.id, rev: existing.rev });
+        continue;
+      }
+      archive(user, existing, device, now, true);
+      const isSession = doc.id.startsWith('session:');
+      const result = isSession ? mergeSession(current, body) : body;
+      const at = Math.max(updatedAt, existing.updatedAt);
+      const rev = nextRev();
+      upsertDoc.run(user, doc.id, JSON.stringify(result), at, rev, device || null);
+      if (isSession) merged.push({ id: doc.id, body: result, updatedAt: at, rev });
+      else applied.push({ id: doc.id, rev });
     }
     db.exec('COMMIT');
   } catch (err) {
@@ -240,7 +382,49 @@ function push(user, incoming) {
     throw err;
   }
 
-  return { rev: currentRev(), applied, rejected };
+  return { rev: currentRev(), applied, merged, rejected };
+}
+
+/** Earlier versions of one document, newest first, without their bodies' bulk. */
+function history(user, id) {
+  if (!VALID_ID.test(id)) throw new HttpError(400, 'bad id');
+  const current = selectOne.get(user, id);
+  const rows = selectHistory.all(user, id, HISTORY_KEEP);
+  const summary = (body) => {
+    try {
+      const b = JSON.parse(body);
+      let sets = 0;
+      const walk = (list) => { for (const x of list || []) if (x?.done) sets++; };
+      for (const e of Object.values(b?.lifts || {})) walk(e?.sets);
+      walk(b?.upperBack?.sets);
+      for (const a of b?.accessories || []) walk(a?.sets);
+      return { sets, finished: !!b?.finishedAt };
+    } catch { return {}; }
+  };
+  return {
+    id,
+    current: current ? { rev: current.rev, updatedAt: current.updatedAt, device: current.device, ...summary(current.body) } : null,
+    versions: rows.map((r) => ({ rev: r.rev, updatedAt: r.updatedAt, device: r.device, replacedAt: r.replacedAt, replacedBy: r.replacedBy, ...summary(r.body) }))
+  };
+}
+
+/** Put an earlier version back. The copy it replaces is filed first, so a restore can be undone. */
+function restore(user, id, rev, device) {
+  if (!VALID_ID.test(id)) throw new HttpError(400, 'bad id');
+  const old = selectVersion.get(user, id, Number(rev));
+  if (!old) throw new HttpError(404, 'no such version');
+  const now = Date.now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    archive(user, selectOne.get(user, id), device, now, true);
+    const next = nextRev();
+    upsertDoc.run(user, id, old.body, now, next, device || null);
+    db.exec('COMMIT');
+    return { id, body: JSON.parse(old.body), updatedAt: now, rev: next };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -397,7 +581,18 @@ const server = http.createServer(async (req, res) => {
         if (payload.user && payload.user !== user.id) {
           return send(res, 409, { error: 'user mismatch', user: user.id, mode: user.mode, expected: payload.user });
         }
-        return send(res, 200, { ...push(user.id, docs), user: user.id, mode: user.mode });
+        const device = typeof payload.device === 'string' ? payload.device.slice(0, 64) : null;
+        return send(res, 200, { ...push(user.id, docs, device), user: user.id, mode: user.mode });
+      }
+
+      if (url.pathname === '/api/history' && req.method === 'GET') {
+        return send(res, 200, history(user.id, String(url.searchParams.get('id') || '')));
+      }
+
+      if (url.pathname === '/api/restore' && req.method === 'POST') {
+        const payload = await readBody(req);
+        const device = typeof payload?.device === 'string' ? payload.device.slice(0, 64) : null;
+        return send(res, 200, restore(user.id, String(payload?.id || ''), payload?.rev, device));
       }
     }
 

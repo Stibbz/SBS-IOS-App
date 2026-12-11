@@ -21,7 +21,7 @@ const demoCss = `
   box-shadow: 0 6px 20px rgba(0,0,0,0.5); }
 .demo-switch { white-space: nowrap; }
 .demo-switch.top { bottom: auto; top: calc(10px + env(safe-area-inset-top)); left: auto; right: 12px; transform: none; padding: 6px 12px; font-size: 0.78rem; }
-.demo-switch[hidden], body.dragging .demo-switch { display: none; }`;
+.demo-switch[hidden], body.dragging .demo-switch, body.sheet-open .demo-switch { display: none; }`;
 const css = demoCss + read('styles.css').replace('url("./fonts/dm-sans.woff2")', `url(data:font/woff2;base64,${font})`);
 
 html = html

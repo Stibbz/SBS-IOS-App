@@ -17,18 +17,34 @@ not port-forward it, and do not put it behind a public hostname.
 
 ## How sync works
 
-Two document kinds: `config`, and one `session:<week>-<day>` per training session. Each
-carries a client-supplied `updatedAt`.
+Two document kinds: `config`, and one `session:<week>-<day>` per training session (later
+cycles use `session:c<n>:<week>-<day>`). Each carries a client-supplied `updatedAt`, and
+the server gives every write a `rev`.
 
-**Per-document last-write-wins.** A push only lands if its `updatedAt` is newer than the
-copy held; anything older comes back in `rejected` along with the server's version, so
-the client can reconcile instead of silently losing an edit.
+**Nothing a device logged is ever thrown away.**
 
-Per-document rather than whole-file matters: whole-file sync would let a session logged
-on the phone overwrite an unrelated edit made on the desktop. Safe here because a given
-session is only ever edited on one device at a time.
+- **Every replaced copy is kept.** Before a document is overwritten, the copy it replaces
+  goes into `doc_history` (the last 200 per document). Quick saves from the same device
+  within ten minutes share one entry; a copy from another device is always kept.
+  `GET /api/history` lists them and `POST /api/restore` puts one back, keeping the copy it
+  replaces, so a restore can be undone.
+- **Workouts merge set by set.** A push names the `baseRev` it was edited from. If the
+  server has moved on since (another device saved, or this one was offline), a workout is
+  merged instead of replaced: each set keeps whichever side changed it last (`m`, stamped
+  by the client), accessories match by name, and a finished workout stays finished. The
+  merged copy comes back in `merged` so the device adopts it. Nothing is rejected.
+- **Config is newest-push-wins**, with the replaced copy in history.
+
+The one cost of merging: a set cleared on one device while the other device still had it
+can come back after a conflict. Logged data is never lost; at worst a set needs clearing
+twice.
 
 A monotonic `rev` counter lets clients pull only what changed since they last looked.
+
+`node tests/data-loss.js` tries to lose a set every way the plan lists (two devices,
+offline, stale copy, restore, backup) and runs in CI.
+`tests/data-loss-browser.js` does the same with the real app in two browsers, including a
+browser killed straight after a tap (needs Playwright; not run in CI).
 
 ## API
 
@@ -36,7 +52,9 @@ A monotonic `rev` counter lets clients pull only what changed since they last lo
 | --- | --- |
 | `GET /api/health` | `{ ok, rev, docs }` |
 | `GET /api/pull?since=<rev>` | Documents changed after `rev` |
-| `POST /api/push` | `{ docs: [{id, body, updatedAt}] }` → `{ rev, applied, rejected }` |
+| `POST /api/push` | `{ device, docs: [{id, body, updatedAt, baseRev}] }` → `{ rev, applied: [{id, rev}], merged: [{id, body, updatedAt, rev}], rejected }` (rejected only for bad ids) |
+| `GET /api/history?id=<doc>` | `{ current, versions: [{rev, updatedAt, device, replacedAt, sets, finished}] }` |
+| `POST /api/restore` | `{ id, rev, device }` → the old copy becomes current; the replaced one is kept |
 | `POST /api/backup` | Force a backup now |
 
 Everything else is served as a static file from `SBS-PWA/`.
@@ -48,7 +66,8 @@ The database lives at `/data/sbs.db` in the container, bind-mounted to `server/d
 
 `VACUUM INTO` writes a consistent copy to `server/data/backups/` on startup and every 24
 hours, keeping the last 14. That protects against corruption, not against losing the
-disk, so copy it somewhere else too.
+disk, so copy `backups/` to another machine too (a nightly `rsync` or your existing backup
+tool). Copy the `backups/` files, not the live `sbs.db`, which may be mid-write.
 
 WAL mode is on, so an ungraceful container kill does not corrupt the database.
 
