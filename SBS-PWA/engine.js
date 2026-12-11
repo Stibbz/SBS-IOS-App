@@ -172,6 +172,41 @@ const UPPER_BACK_OPTIONS = [
   'Pull-ups', 'Chin-ups', 'Neutral grip pull-ups', 'Pull-downs'
 ];
 
+/*
+ * Exercises the workbook offers for each slot: the Quick Setup dropdowns
+ * (data validation lists). Main lifts have no dropdown; the instructions say
+ * to swap in another variation of the same core lift, so a main slot takes
+ * its pattern's auxiliary list. Good Morning sits in SBS's squat list and
+ * Incline Press in both the bench and OHP lists: the slot, not the name,
+ * decides the pattern.
+ */
+const SQUAT_ALTS = [ // Quick Setup C11:C12 dropdown
+  'Front Squat', 'Paused Squat', 'High Bar Squat', 'Beltless Squat', 'Wider Stance Squat',
+  'Narrower Stance Squat', 'Box Squat', 'Pin Squat', 'Half Squat', 'Good Morning',
+  'Squat With Slow Eccentric', 'Leg Press', 'Hack Squat', 'Bulgarian Split Squat', 'Lunges'
+];
+const BENCH_ALTS = [ // Quick Setup C13:C14 dropdown
+  'Close Grip Bench', 'Long Pause Bench', 'Spoto Press', 'Incline Press', 'Wider Grip Bench',
+  'Board Press', 'Pin Press', 'Slingshot Bench', 'Bench With Feet Up', 'Bench With Slow Eccentric', 'DB Bench'
+];
+const DEADLIFT_ALTS = [ // Quick Setup C15 dropdown
+  'Sumo Deadlift', 'Conventional Deadlift', 'Block Pull', 'Rack Pull', 'Deficit Deadlift',
+  'Romanian Deadlift', 'Stiff Leg Deadlift', 'Snatch Grip Deadlift', 'Trap Bar Deadlift'
+];
+const OHP_ALTS = [ // Quick Setup C16 dropdown
+  'Push Press', 'Behind The Neck OHP', 'Seated OHP', 'Incline Press', 'DB OHP'
+];
+const ALTERNATIVES = {
+  squat: ['Squat', ...SQUAT_ALTS], squatAux1: SQUAT_ALTS, squatAux2: SQUAT_ALTS,
+  bench: ['Bench Press', ...BENCH_ALTS], benchAux1: BENCH_ALTS, benchAux2: BENCH_ALTS,
+  deadlift: ['Deadlift', 'Block Pulls', ...DEADLIFT_ALTS], deadliftAux: DEADLIFT_ALTS,
+  ohp: ['OHP', ...OHP_ALTS], ohpAux: OHP_ALTS
+};
+
+/* Accessory rows per day: 3x!A12:A14 (and the same three under each day).
+   The instructions call these the default and say to add rows only by choice. */
+const ACCESSORY_SLOTS_PER_DAY = 3;
+
 /* --------------------------------------------------------------------------
    Day templates, transcribed from the 2x-6x sheets of the workbook.
    -------------------------------------------------------------------------- */
@@ -339,6 +374,16 @@ function selfTest() {
     if (Math.abs(got - want) > 1e-9) failures.push(`${label}: got ${got}, want ${want}`);
   };
 
+  // Slot dropdowns, Quick Setup C11:C16, and the default picks C11:C16.
+  expect('Squat aux list length (C11)', SQUAT_ALTS.length, 15);
+  expect('Bench aux list length (C13)', BENCH_ALTS.length, 11);
+  expect('Deadlift aux list length (C15)', DEADLIFT_ALTS.length, 9);
+  expect('OHP aux list length (C16)', OHP_ALTS.length, 5);
+  for (const s of ALL_SLOTS) {
+    expect(`${s.id} default is in its list`, ALTERNATIVES[s.id].includes(s.defaultName) ? 1 : 0, 1);
+  }
+  expect('Accessory rows per day (3x A12:A14)', ACCESSORY_SLOTS_PER_DAY, 3);
+
   // Week-1 working weights from the 3x sheet (column B), rounding 2.5.
   expect('W1 Squat (TM 490 @ 70%)', mround(490 * intensityForWeek(1, false), 2.5), 342.5);
   expect('W1 Bench (TM 325 @ 70%)', mround(325 * intensityForWeek(1, false), 2.5), 227.5);
@@ -413,6 +458,8 @@ const SBSEngine = {
   ALL_SLOTS,
   isMainLift,
   UPPER_BACK_OPTIONS,
+  ALTERNATIVES,
+  ACCESSORY_SLOTS_PER_DAY,
   SPLITS,
   TM_ADJUSTMENTS,
   TOTAL_WEEKS,

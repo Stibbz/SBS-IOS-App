@@ -21,7 +21,7 @@ kept intact so it can pick up where it stopped.
 
 ## Where we are now
 
-- [x] SBS engine ported from the spreadsheet, 48 self-test assertions passing
+- [x] SBS engine ported from the spreadsheet, 63 self-test assertions passing
 - [x] PWA: set logging, rest timers, plate maths, single @8, progress, 21-week view
 - [x] Phone-first redesign: tap-to-log sets, stepper sheets instead of number fields, rep-out picker that previews the training-max change, per-session set count
 - [x] Home with the next workout and its date, per-exercise history, post-workout summary, training-max projection against actual (`SBS-PWA/demo/build-artifact.js` builds a clickable demo on synthetic data)

@@ -3460,13 +3460,21 @@ function dayExtras() {
  *   R4 weekly sets: <10 low, 10-20 moderate      Nuckols, "The new training volume"
  *   R5 fractional sets (helpers count half)      Nuckols, "The new training volume"
  *   R6 2+ days per muscle slightly better        Nuckols, "Training frequency for muscle growth"
- *   R7 upper back on 2 or 3 days                 SBS instructions (to be re-checked)
+ *   R7 upper back on 2 or 3 days                 SBS instructions ("2-3 times per week is probably sufficient")
+ *   R8 at most 3 accessories a day               SBS workbook (three accessory rows per day)
+ *   R9 accessories for muscles not already       SBS instructions ("muscle groups that aren't
+ *      trained heavily (over 20 sets is high)     already being trained heavily"), with R4's bands
+ *   R10 slots take only the workbook's list      SBS workbook Quick Setup dropdowns
+ * R1, R2, R8 and R9 are enforced: a move or an addition that breaks one is refused,
+ * with the reason. The rest are advice.
  */
 const SRC = {
   workbook: 'SBS workbook day templates',
   volume: 'Nuckols, The new training volume (SBS)',
   frequency: 'Nuckols, Training frequency for muscle growth (SBS)',
-  upperBack: 'SBS program instructions'
+  upperBack: 'SBS program instructions',
+  accessories: 'SBS program instructions, accessories',
+  slots: 'SBS workbook, Quick Setup dropdowns'
 };
 // Muscle groups the volume rule applies to. Core and calves are counted but not flagged.
 const VOLUME_MUSCLES = ['Chest', 'Back', 'Shoulders', 'Legs', 'Biceps', 'Triceps'];
@@ -3501,6 +3509,75 @@ function nameHelpers(name, primary) {
   return out;
 }
 
+/** Everything on a day as { key, name, pattern, liftId }. */
+function planDayItems(i) {
+  const d = days()[i];
+  const x = dayExtras()[i];
+  if (!d) return [];
+  return d.lifts.map((id) => ({ key: `lift:${id}`, name: state.config.lifts[id]?.name || id, pattern: SLOT_PATTERN[id], liftId: id }))
+    .concat((x.accessories || []).map((a, j) => ({ key: `acc:${i}:${j}`, name: a.name, pattern: namePattern(a.name), liftId: null })));
+}
+
+/**
+ * Why an exercise may not go on a day, or null. item = { name, pattern,
+ * liftId?, accessory? }; skipKey leaves the item's own row out when it is
+ * already on that day. Only the hard rules (R1, R2, R8) are checked here.
+ */
+function placeProblem(item, dayIndex, skipKey) {
+  const dayName = days()[dayIndex].name;
+  const others = planDayItems(dayIndex).filter((o) => o.key !== skipKey);
+  if (item.pattern) {
+    const same = others.find((o) => o.pattern === item.pattern);
+    if (same) {
+      return { src: SRC.workbook, row: same.key,
+        text: `${dayName} already has ${same.name}, another ${item.pattern}. SBS puts one lift of each pattern on a day, so the other one goes on a different day.` };
+    }
+  }
+  const mainHere = (id) => others.some((o) => o.liftId === id);
+  if (item.liftId === 'squat' && mainHere('deadlift')) {
+    return { src: SRC.workbook, row: 'lift:deadlift', text: `${dayName} already has your main deadlift. SBS never puts the main squat and the main deadlift on one day.` };
+  }
+  if (item.liftId === 'deadlift' && mainHere('squat')) {
+    return { src: SRC.workbook, row: 'lift:squat', text: `${dayName} already has your main squat. SBS never puts the main squat and the main deadlift on one day.` };
+  }
+  if (item.accessory) {
+    const n = others.filter((o) => !o.liftId).length;
+    if (n >= E.ACCESSORY_SLOTS_PER_DAY) {
+      return { src: SRC.accessories,
+        text: `${dayName} already has ${n} accessories, as many rows as the SBS sheet gives a day. SBS advises being judicious with accessories rather than filling every slot.` };
+    }
+  }
+  return null;
+}
+
+/** Why a dragged row may not be dropped on a day, or null. */
+function dropProblem(key, toDay) {
+  if (key.startsWith('lift:')) {
+    const id = key.slice(5);
+    if (dayIndexFor(id) === toDay) return null;
+    return placeProblem({ name: state.config.lifts[id]?.name, pattern: SLOT_PATTERN[id], liftId: id }, toDay);
+  }
+  const [, from, j] = key.split(':').map(Number);
+  if (from === toDay) return null;
+  const a = dayExtras()[from].accessories[j];
+  return placeProblem({ name: a.name, pattern: namePattern(a.name), accessory: true }, toDay);
+}
+
+/**
+ * R9: an accessory for a muscle that already gets over 20 sets a week is
+ * refused. without = the accessory being edited, left out of the count.
+ */
+function heavyMuscleProblem(muscles, without) {
+  const tally = muscleBalance(without);
+  for (const m of muscles) {
+    if (VOLUME_MUSCLES.includes(m) && tally[m].sets > 20) {
+      return { src: SRC.accessories,
+        text: `${m} already gets ${fmtNum(tally[m].sets)} sets a week, which SBS counts as high volume. SBS advises choosing accessories for weak points or muscle groups that aren't already trained heavily.` };
+    }
+  }
+  return null;
+}
+
 /** Warnings for one training day: [{ level, text, src, rows: [dragKey] }]. */
 function dayWarnings(i) {
   const d = days()[i];
@@ -3528,7 +3605,7 @@ function dayWarnings(i) {
 }
 
 /** Weekly sets per muscle group, counted fractionally (R5), and the days each is trained. */
-function muscleBalance() {
+function muscleBalance(without) {
   const tally = Object.fromEntries(MUSCLES.map((m) => [m, { sets: 0, days: new Set(), exercises: 0 }]));
   const add = (full, half, sets, day) => {
     for (const m of full) { tally[m].sets += sets; tally[m].days.add(day); tally[m].exercises += 1; }
@@ -3543,6 +3620,7 @@ function muscleBalance() {
       add(full.length ? full : ['Back'], ['Biceps'], 3, i);
     }
     for (const a of x?.accessories || []) {
+      if (a === without) continue;
       const full = accessoryMuscles(a);
       add(full, nameHelpers(a.name, full), Number(a.sets) || 3, i);
     }
@@ -3571,14 +3649,37 @@ function weekAdvice() {
     if (patterns[p] === 1) out.push({ level: 'info', src: SRC.workbook, text: `Only one ${p} lift this week. SBS's templates train each pattern twice: the main lift on one day, an auxiliary on another.` });
   }
   const ubDays = dayExtras().slice(0, days().length).filter((x) => x.upperBack).length;
-  if (ubDays < 2) out.push({ level: 'warn', src: SRC.upperBack, text: `Upper back on ${ubDays === 0 ? 'no days' : 'one day'}. SBS suggests a row or pull-up on 2 or 3 days a week.` });
+  if (ubDays < 2) {
+    out.push({ level: 'warn', src: SRC.upperBack, fix: { label: '+ Add upper back to 2 days', run: fillUpperBack },
+      text: `Upper back on ${ubDays === 0 ? 'no days' : 'one day'}. SBS suggests a row or pull-up on 2 or 3 days a week.` });
+  }
   return out;
 }
 
+/** R7 for someone who doesn't know: a row and a pull-up on the two lightest days without one. */
+function fillUpperBack() {
+  const extras = dayExtras();
+  const n = days().length;
+  const used = extras.slice(0, n).filter((x) => x.upperBack).map((x) => x.upperBack);
+  const free = days().map((d, i) => i).filter((i) => !extras[i].upperBack)
+    .sort((a, b) => days()[a].lifts.length - days()[b].lifts.length);
+  const picks = ['Chest supported rows', 'Pull-ups'].filter((p) => !used.includes(p));
+  let added = used.length;
+  for (const i of free) {
+    if (added >= 2) break;
+    extras[i].upperBack = picks.shift() || 'Chest supported rows';
+    added++;
+  }
+  save();
+  render();
+  toast('Upper back added to 2 days');
+}
+
 /** The day with the least on it, where an extra exercise fits best. */
-function lightestDay() {
-  let best = 0, bestN = Infinity;
+function lightestDay(name) {
+  let best = -1, bestN = Infinity;
   days().forEach((d, i) => {
+    if (placeProblem({ name, pattern: namePattern(name), accessory: true }, i)) return;
     const n = d.lifts.length + (dayExtras()[i].accessories || []).length;
     if (n < bestN) { best = i; bestN = n; }
   });
@@ -3586,7 +3687,11 @@ function lightestDay() {
 }
 
 function addSuggested(name, muscle) {
-  const i = lightestDay();
+  const i = lightestDay(name);
+  if (i < 0) {
+    alertSheet('No room for it', `Every day already has ${E.ACCESSORY_SLOTS_PER_DAY} accessories, the most the SBS sheet gives a day. Swap one out instead.`);
+    return;
+  }
   dayExtras()[i].accessories.push({ name, sets: 3, reps: '10–15', muscles: [muscle] });
   save();
   render();
@@ -3621,6 +3726,11 @@ function balanceCard() {
     if (a.muscle && SUGGEST[a.muscle]) {
       const chips = el('div', 'chip-row wrap');
       for (const name of SUGGEST[a.muscle]) chips.appendChild(btn('chip-btn', `+ ${name}`, () => addSuggested(name, a.muscle)));
+      item.appendChild(chips);
+    }
+    if (a.fix) {
+      const chips = el('div', 'chip-row wrap');
+      chips.appendChild(btn('chip-btn', a.fix.label, a.fix.run));
       item.appendChild(chips);
     }
     box.appendChild(item);
@@ -3675,7 +3785,7 @@ function liftsCard(title) {
  */
 function arrangeCard(title) {
   const card = settingsCard(title);
-  card.appendChild(el('div', 'card-note', 'Hold an exercise and drag it to another day. Yellow means something to look at.'));
+  card.appendChild(el('div', 'card-note', 'Hold an exercise and drag it to another day. A day turns red when SBS doesn\'t allow the move there, and says why. Yellow means something to look at.'));
   const extras = dayExtras();
   days().forEach((d, i) => {
     const x = extras[i];
@@ -3725,7 +3835,11 @@ function arrangeCard(title) {
       row.appendChild(chev);
       group.appendChild(row);
     });
-    group.appendChild(btn('plan-add', `+ Add accessory to ${d.name}`, () => openPlanAccessorySheet(i, -1)));
+    if (x.accessories.length >= E.ACCESSORY_SLOTS_PER_DAY) {
+      group.appendChild(el('div', 'plan-add full', `${E.ACCESSORY_SLOTS_PER_DAY} of ${E.ACCESSORY_SLOTS_PER_DAY} accessories: the SBS sheet's rows for a day are full`));
+    } else {
+      group.appendChild(btn('plan-add', `+ Add accessory to ${d.name} · ${x.accessories.length} of ${E.ACCESSORY_SLOTS_PER_DAY}`, () => openPlanAccessorySheet(i, -1)));
+    }
     for (const w of warnings) {
       const box = el('div', `day-warn ${w.level}`, w.text);
       if (w.src) box.appendChild(el('small', 'advice-src', `Source: ${w.src}`));
@@ -3734,6 +3848,8 @@ function arrangeCard(title) {
     card.appendChild(group);
   });
   enableDrag(card, (key, toDay) => {
+    const problem = dropProblem(key, toDay);
+    if (problem) { toast(`Not moved. ${problem.text}`, 4200); return; }
     if (key.startsWith('lift:')) {
       const liftId = key.slice(5);
       if (dayIndexFor(liftId) === toDay) return;
@@ -3751,7 +3867,7 @@ function arrangeCard(title) {
     save();
     render();
     toast(`${moved.name} moved to ${days()[toDay].name}`);
-  });
+  }, dropProblem);
   return card;
 }
 
@@ -3760,7 +3876,7 @@ function arrangeCard(title) {
  * (350 ms) without moving picks the row up, so ordinary scrolling still
  * works; touchmove is then cancelled so the page stays put while dragging.
  */
-function enableDrag(container, onDrop) {
+function enableDrag(container, onDrop, validate) {
   let timer = null, dragging = null, ghost = null, startX = 0, startY = 0, target = null;
   let lastX = 0, lastY = 0, scroller = null;
   // Near the top or bottom edge the page scrolls by itself, so a far day is reachable.
@@ -3776,6 +3892,27 @@ function enableDrag(container, onDrop) {
     scroller = requestAnimationFrame(autoScroll);
   };
   const point = (ev) => (ev.touches ? ev.touches[0] : ev);
+  const clearTarget = () => {
+    target?.classList.remove('drop', 'drop-bad');
+    target?.querySelector('.clash')?.classList.remove('clash');
+    document.querySelector('.drop-reason')?.remove();
+    target = null;
+  };
+  // A day the row may not go to turns red and says why while it is over it.
+  const markTarget = (g) => {
+    target = g;
+    if (!g) return;
+    const day = Number(g.dataset.day);
+    const problem = validate ? validate(dragging.dataset.drag, day) : null;
+    if (!problem) { g.classList.add('drop'); return; }
+    g.classList.add('drop-bad');
+    if (problem.row) g.querySelector(`[data-drag="${problem.row}"]`)?.classList.add('clash');
+    // Pinned above the tab bar, where the finger and the dragged row don't cover it.
+    const box = el('div', 'drop-reason', problem.text);
+    box.setAttribute('role', 'alert');
+    if (problem.src) box.appendChild(el('small', 'advice-src', `Source: ${problem.src}`));
+    document.body.appendChild(box);
+  };
   const groupAt = (x, y) => document.elementFromPoint(x, y)?.closest('.plan-day');
   const cleanup = () => {
     clearTimeout(timer);
@@ -3784,8 +3921,7 @@ function enableDrag(container, onDrop) {
     ghost = null;
     dragging?.classList.remove('lifting');
     dragging = null;
-    target?.classList.remove('drop');
-    target = null;
+    clearTarget();
     document.body.classList.remove('dragging');
   };
   const begin = (row, x, y) => {
@@ -3812,9 +3948,8 @@ function enableDrag(container, onDrop) {
     ghost.style.top = `${y - Number(ghost.dataset.dy)}px`;
     const g = groupAt(x, y);
     if (g !== target) {
-      target?.classList.remove('drop');
-      target = g && container.contains(g) ? g : null;
-      target?.classList.add('drop');
+      clearTarget();
+      markTarget(g && container.contains(g) ? g : null);
     }
   };
   const down = (ev) => {
@@ -3863,10 +3998,15 @@ function enableDrag(container, onDrop) {
 function openAlternativesSheet(liftId) {
   const slot = E.ALL_SLOTS.find((x) => x.id === liftId);
   const lift = state.config.lifts[liftId];
-  const options = (E.ALTERNATIVES?.[liftId] || []).slice();
-  if (!options.includes(slot.defaultName)) options.unshift(slot.defaultName);
+  const options = E.ALTERNATIVES[liftId].slice();
+  // An older plan may hold a name from before the lists; keep showing it so it can be swapped out.
   if (!options.includes(lift.name)) options.unshift(lift.name);
-  const items = options.map((n) => ({ value: n, label: n, sub: n === slot.defaultName ? 'Program default' : null }));
+  const takenBy = (n) => E.ALL_SLOTS.find((s) => s.id !== liftId && state.config.lifts[s.id]?.name === n);
+  const items = options.map((n) => {
+    const other = takenBy(n);
+    const sub = other ? `Already your ${other.slot.toLowerCase()}` : n === slot.defaultName ? 'Program default' : null;
+    return { value: n, label: n, sub, disabled: !!other };
+  });
   pickerSheet(`${slot.slot}`, items, lift.name, (name) => {
     if (name === lift.name) return;
     const hadData = cycleSessions().some((c) => c.session.lifts?.[liftId]?.sets?.some((x) => x.done));
@@ -3876,16 +4016,16 @@ function openAlternativesSheet(liftId) {
         `Your logged ${lift.name} sets stay in this slot's history, and the training max carries on from them. `
         + 'If the new exercise is much stronger or weaker, set a new starting max too.', apply, 'Switch');
     } else apply();
-  }, `Exercises that fill the ${slot.slot.toLowerCase()} slot. The muscles it trains come with the slot.`);
+  }, `The exercises the SBS sheet lists for the ${slot.slot.toLowerCase()} slot. Each one can be used once. The muscles it trains come with the slot.`);
 }
 
-function toast(text) {
+function toast(text, ms = 1800) {
   document.querySelector('.toast')?.remove();
   const t = el('div', 'toast', text);
   t.setAttribute('role', 'status');
   document.body.appendChild(t);
-  setTimeout(() => t.classList.add('out'), 1800);
-  setTimeout(() => t.remove(), 2300);
+  setTimeout(() => t.classList.add('out'), ms);
+  setTimeout(() => t.remove(), ms + 500);
 }
 
 /** Muscles come from the exercise itself: known names, else the one group chosen for a custom exercise. */
@@ -3899,17 +4039,33 @@ function openPlanAccessorySheet(dayIndex, index) {
   const list = extras[dayIndex].accessories;
   const editing = index >= 0;
   const a = editing ? { ...list[index] } : { name: '', sets: 3, reps: '10–15', muscles: [] };
+  if (!editing && list.length >= E.ACCESSORY_SLOTS_PER_DAY) {
+    alertSheet('This day is full', placeProblem({ name: '', accessory: true }, dayIndex).text);
+    return;
+  }
   openSheet(editing ? a.name : `${days()[dayIndex].name}: add accessory`, (panel) => {
     const input = el('input', 'text-input');
     input.placeholder = 'Exercise name, e.g. Cable curls';
     input.value = a.name;
     input.autocapitalize = 'words';
     panel.appendChild(input);
-    const used = accessoryNames().filter((n) => n !== a.name);
-    if (used.length && !editing) {
-      const chips = el('div', 'chip-row wrap');
-      for (const n of used.slice(0, 8)) chips.appendChild(btn('chip-btn', n, () => { input.value = n; input.oninput(); }));
-      panel.appendChild(chips);
+    if (!editing) {
+      // Suggest what the week is short of first (R4), and nothing for muscles already trained heavily (R9).
+      const tally = muscleBalance();
+      const low = VOLUME_MUSCLES.filter((m) => tally[m].sets < 10);
+      const sugg = low.flatMap((m) => SUGGEST[m]);
+      const used = accessoryNames().filter((n) => !sugg.includes(n) && !heavyMuscleProblem(guessMuscles(n)));
+      if (sugg.length) {
+        panel.appendChild(el('div', 'eyebrow', `Short this week: ${low.join(', ')}`));
+        const chips = el('div', 'chip-row wrap');
+        for (const n of sugg) chips.appendChild(btn('chip-btn', n, () => { input.value = n; input.oninput(); }));
+        panel.appendChild(chips);
+      }
+      if (used.length) {
+        const chips = el('div', 'chip-row wrap');
+        for (const n of used.slice(0, 6)) chips.appendChild(btn('chip-btn', n, () => { input.value = n; input.oninput(); }));
+        panel.appendChild(chips);
+      }
     }
     panel.appendChild(formRow('Sets', stepper(Number(a.sets) || 3, { step: 1, min: 1, max: 8, onChange: (v) => { a.sets = v; } })));
     const repsItems = ['5–8', '6–10', '8–12', '10–15', '12–20', '15–25', 'AMRAP'].map((r) => ({ value: r, label: `${r} reps` }));
@@ -3948,6 +4104,9 @@ function openPlanAccessorySheet(dayIndex, index) {
       const known = guessMuscles(name);
       if (!known.length && !a.muscles?.length) { alertSheet('Which muscle does it train?', 'Pick its main muscle group so the weekly balance can count it.'); return; }
       const item = { name, sets: Number(a.sets) || 3, reps: a.reps || '8–12', muscles: known.length ? known : a.muscles.slice(0, 1) };
+      const problem = placeProblem({ name, pattern: namePattern(name), accessory: true }, dayIndex, editing ? `acc:${dayIndex}:${index}` : null)
+        || heavyMuscleProblem(item.muscles, editing ? list[index] : null);
+      if (problem) { alertSheet('SBS wouldn\'t add this here', `${problem.text} (Source: ${problem.src})`); return; }
       if (editing) list[index] = item; else list.push(item);
       save(); closeSheet(); render();
     });
@@ -4042,12 +4201,28 @@ function renderSetup(root) {
         alertSheet('Set at least one training max', 'Give any lift a starting max and it will appear in your program.');
         return;
       }
-      if (!state.cycle.startedOn) state.cycle.startedOn = localDateStr();
-      save();
-      setupStep = 0;
-      view = 'home';
-      render();
-      window.scrollTo(0, 0);
+      // Clashes SBS never allows must be fixed first; gaps in volume can be accepted knowingly.
+      const clash = days().map((_, i) => dayWarnings(i).filter((w) => w.level === 'warn')).flat()[0];
+      if (clash) {
+        setupStep = 2; render(); window.scrollTo(0, 0);
+        alertSheet('Fix this first', `${clash.text} (Source: ${clash.src})`);
+        return;
+      }
+      const start = () => {
+        if (!state.cycle.startedOn) state.cycle.startedOn = localDateStr();
+        save();
+        setupStep = 0;
+        view = 'home';
+        render();
+        window.scrollTo(0, 0);
+      };
+      const gaps = weekAdvice().filter((w) => w.level === 'warn');
+      if (gaps.length) {
+        openConfirmSheet('Start with these gaps?', `${gaps.map((g) => g.text).join(' ')} You can add exercises later under Settings → Program.`,
+          start, 'Start anyway');
+        return;
+      }
+      start();
     }));
   }
   root.appendChild(nav);
@@ -4550,7 +4725,11 @@ function pickerSheet(title, items, current, onPick, note) {
     if (note) panel.appendChild(el('div', 'sheet-lead', note));
     const list = el('div', 'pick-list');
     for (const item of items) {
-      const b = btn(`pick${item.tone ? ` ${item.tone}` : ''}`, null, () => { closeSheet(); onPick(item.value); });
+      const b = btn(`pick${item.tone ? ` ${item.tone}` : ''}${item.disabled ? ' disabled' : ''}`, null, () => {
+        if (item.disabled) return;
+        closeSheet(); onPick(item.value);
+      });
+      if (item.disabled) b.setAttribute('aria-disabled', 'true');
       b.innerHTML = `<span><b>${esc(item.label)}</b>${item.sub ? `<small>${esc(item.sub)}</small>` : ''}</span>`
         + '<i class="radio"></i>';
       b.setAttribute('aria-pressed', item.value === current ? 'true' : 'false');
