@@ -175,7 +175,8 @@ function setCountFor(liftId, week) {
  * Returns null when the set goes to failure as the workbook prescribes.
  */
 function cappedRirFor(liftId, week) {
-  if (E.isDeloadWeek(week)) return null;
+  // The cap shortens a set to failure; programs without one have nothing to cap.
+  if (E.isDeloadWeek(week) || E.PROGRAMS[programId()].style !== 'repout') return null;
   const ramp = state.config.ramp;
   let cap = null;
   if (ramp.enabled && week <= ramp.perWeekRir.length) {
@@ -214,17 +215,9 @@ function trainingMax(liftId, week) {
     if (w === week) break;
 
     // Otherwise carry forward with autoregulation from this week's rep out.
+    // The workbook keeps the max unrounded and rounds only working weights.
     const result = repOutResult(liftId, w);
-    if (result) {
-      const next = E.nextTrainingMax({
-        trainingMax: tm,
-        week: w,
-        repsAchieved: result.reps,
-        repOutTarget: result.effectiveTarget,
-        rounding: state.profile.rounding
-      });
-      tm = next.trainingMax;
-    }
+    if (result) tm *= 1 + result.factor;
   }
 
   tmCache.set(cacheKey, tm);
@@ -245,6 +238,7 @@ function repOutResult(liftId, week) {
   if (E.isDeloadWeek(week)) return null;
   const entry = liftEntryIn(week, liftId);
   if (!entry?.sets?.length) return null;
+  if (E.PROGRAMS[programId()].style === 'lastSetRir') return lastSetRirResult(liftId, week, entry);
 
   const isAux = !E.isMainLift(liftId);
   const intensity = E.intensityForWeek(week, isAux);
@@ -258,7 +252,38 @@ function repOutResult(liftId, week) {
   const reps = Number(last?.reps);
   if (!last?.done || !(reps > 0)) return null;
 
-  return { reps, nominalTarget, effectiveTarget, cap };
+  const adj = E.trainingMaxAdjustment(reps, effectiveTarget);
+  return { kind: 'repout', reps, nominalTarget, effectiveTarget, cap, factor: adj.factor, label: adj.label,
+    text: `Last set ${reps} of ${effectiveTarget}` };
+}
+
+/**
+ * Last-set RIR programs: sets completed and the RIR rated on the last one.
+ * All sets done with an RIR counts; so does a finished workout with sets
+ * missing, which the workbook scores on the shortfall alone.
+ */
+function lastSetRirResult(liftId, week, entry) {
+  const goal = setCountFor(liftId, week);
+  const plan = E.prescribe({ trainingMax: 1, week, isAux: !E.isMainLift(liftId), sets: goal });
+  const done = entry.sets.slice(0, goal).filter((x) => x.done).length;
+  const last = entry.sets[goal - 1];
+  const rir = last?.done && last.rir != null ? Number(last.rir) : null;
+  const finished = !!state.sessions[sessionKey(week, liftDayIn(week, liftId))]?.finishedAt;
+  if (rir == null && !(finished && done > 0 && done < goal)) return null;
+  const adj = E.lastSetRirAdjustment({ setsCompleted: done, setGoal: goal, rir, rirTarget: plan.rirTarget });
+  return {
+    kind: 'rir', reps: Number(last?.reps) || null, nominalTarget: plan.normalReps, effectiveTarget: plan.normalReps,
+    rir, rirTarget: plan.rirTarget, setsCompleted: done, setGoal: goal, factor: adj.factor, label: adj.label,
+    text: done < goal ? `${done} of ${goal} sets done` : `Last set ${rir} RIR, target ${plan.rirTarget}`
+  };
+}
+
+/** The day's work for a lift in one line, in its program's terms. */
+function planLine(plan, withWeight) {
+  const at = withWeight ? ` at ${fmtWeight(plan.weight)}` : '';
+  if (plan.deload) return `${plan.sets.length} × ${plan.normalReps}${at}`;
+  if (plan.rirTarget != null) return `${plan.sets.length} × ${plan.normalReps}${at}, last @ ${plan.rirTarget} RIR`;
+  return `${plan.sets.length - 1} × ${plan.normalReps}${at} + ${plan.effectiveRepOut}+`;
 }
 
 /** Full prescription for one lift in one week. */
@@ -1080,8 +1105,7 @@ function exerciseCard(week, it, open) {
 function itemSub(week, it) {
   if (it.kind === 'lift') {
     const plan = liftPlan(it.liftId, week);
-    const normal = plan.deload ? plan.sets.length : plan.sets.length - 1;
-    return `${fmtWeight(plan.weight)} · ${normal} × ${plan.normalReps}${plan.deload ? '' : ` + ${plan.effectiveRepOut}+`}`;
+    return `${fmtWeight(plan.weight)} · ${planLine(plan)}`;
   }
   if (it.kind === 'ub' && it.optional) return 'Pick a row or pull-up';
   const target = it.holder?.target ? ` · ${it.holder.target} reps` : '';
@@ -1340,12 +1364,26 @@ function renderLiftPage(root, title, week, it) {
 function sbsSaysCard(liftId, week, plan) {
   const card = el('section', 'card sbs-says');
   card.appendChild(el('span', 'eyebrow', 'SBS says'));
-  const normal = plan.deload ? plan.sets.length : plan.sets.length - 1;
-  card.appendChild(el('div', 'sbs-line', plan.deload
-    ? `${normal} × ${plan.normalReps} at ${fmtWeight(plan.weight)}`
-    : `${normal} × ${plan.normalReps} at ${fmtWeight(plan.weight)}, then ${plan.effectiveRepOut}+`));
+  card.appendChild(el('div', 'sbs-line', planLine(plan, true)));
   if (plan.deload) {
-    card.appendChild(el('div', 'card-note', 'Deload: 60% of your max, nothing near failure. Your max holds whatever you do.'));
+    card.appendChild(el('div', 'card-note', `Deload: ${Math.round(plan.intensity * 100)}% of your max, nothing near failure. Your max holds whatever you do.`));
+    return card;
+  }
+  if (plan.rirTarget != null) {
+    card.appendChild(el('div', 'card-note', `Do every set. On the last, rate how many more reps you had in you. ${plan.rirTarget} left is on target; more raises next week's max:`));
+    const tmR = trainingMax(liftId, week);
+    const rowR = el('div', 'outcome-row');
+    const goal = plan.sets.length;
+    for (const rir of [plan.rirTarget - 1, plan.rirTarget, plan.rirTarget + 2, plan.rirTarget + 5]) {
+      if (rir < 0) continue;
+      const f = E.lastSetRirAdjustment({ setsCompleted: goal, setGoal: goal, rir, rirTarget: plan.rirTarget }).factor;
+      const c = el('span', `outcome ${f > 0 ? 'up' : f < 0 ? 'down' : 'flat'}`);
+      c.innerHTML = `<b>${rir}${rir === plan.rirTarget + 5 ? '+' : ''} RIR</b><span>${f === 0 ? 'holds' : `${f > 0 ? '+' : ''}${(f * 100).toFixed(1)}%`}</span>`
+        + `<small>${esc(fmtWeight(E.mround(tmR * (1 + f), 0.5)))}</small>`;
+      rowR.appendChild(c);
+    }
+    card.appendChild(rowR);
+    card.appendChild(el('div', 'card-note', 'Missing a set lowers the max 2%, two or more 5%, whatever the last set felt like.'));
     return card;
   }
   card.appendChild(el('div', 'card-note', plan.cap
@@ -1518,6 +1556,7 @@ function liftSetRow(o, claim) {
   const { entry, prescribed, index, plan, liftId, week } = o;
   const logged = entry.sets[index] || (entry.sets[index] = { weight: null, reps: null, done: false, at: null });
   const isRepOut = prescribed.kind === 'repout';
+  const isRir = prescribed.kind === 'rir';
   const weight = logged.weight ?? prescribed.weight;
   const target = isRepOut ? `${prescribed.targetReps}+` : String(prescribed.targetReps ?? '—');
   const repsText = logged.reps != null ? String(logged.reps) : target;
@@ -1530,12 +1569,12 @@ function liftSetRow(o, claim) {
   if (prev) subParts.push(`last ${prev.reps} × ${fmtNum(prev.weight)}`);
 
   return setRow({
-    label: isRepOut ? 'Last set' : prescribed.kind === 'extra' ? 'Extra set' : `Set ${prescribed.index}`,
+    label: isRepOut || isRir ? 'Last set' : prescribed.kind === 'extra' ? 'Extra set' : `Set ${prescribed.index}`,
     reps: { circle: logged.done ? String(logged.reps ?? '✓') : target, text: repsText },
     weight: fmtNum(weight),
-    sub: subParts.join(' · '),
+    sub: isRir ? [`@ ${prescribed.targetRir} RIR${logged.rir != null ? ` · you rated ${logged.rir}` : ''}`, ...subParts].join(' · ') : subParts.join(' · '),
     state: st,
-    repOut: isRepOut,
+    repOut: isRepOut || isRir,
     platesFor: weight,
     plateTitle: plan.liftName,
     onEdit: () => openLiftSetSheet(o),
@@ -1543,7 +1582,7 @@ function liftSetRow(o, claim) {
       primeAudio();
       // The last set's reps move the training max, so they are never guessed:
       // ticking it asks for the count instead of assuming the target.
-      if (isRepOut && logged.reps == null) { openLiftSetSheet(o); return; }
+      if ((isRepOut && logged.reps == null) || (isRir && logged.rir == null)) { openLiftSetSheet(o); return; }
       completeLiftSet(o, weight, logged.reps ?? prescribed.targetReps ?? null);
     }
   });
@@ -1579,18 +1618,19 @@ function barbellGraphic(weight) {
   return wrap;
 }
 
-function completeLiftSet(o, weight, reps) {
+function completeLiftSet(o, weight, reps, rir) {
   const { entry, index, prescribed, plan, liftId } = o;
   const logged = entry.sets[index];
   logged.weight = weight;
   logged.reps = reps;
+  if (rir != null) logged.rir = rir;
   logged.done = true;
   logged.at = Date.now();
   const session = ensureSession(o.week, o.dayIndex);
   if (!session.startedAt) session.startedAt = Date.now();
   startRest({
     exerciseKind: plan.isAux ? 'aux' : (E.isMainLift(liftId) ? 'main' : 'accessory'),
-    setKind: prescribed.kind === 'repout' ? 'repout' : 'normal',
+    setKind: prescribed.kind === 'repout' || prescribed.kind === 'rir' ? 'repout' : 'normal',
     liftName: plan.liftName,
     setNo: prescribed.index
   });
@@ -1610,9 +1650,11 @@ function openLiftSetSheet(o) {
   const step = Number(state.profile.rounding) || 2.5;
 
   openSetEditor({
-    eyebrow: isRepOut ? 'Last set' : (prescribed.kind === 'extra' ? 'Extra set' : `Set ${prescribed.index} of ${count}`),
+    eyebrow: isRepOut || prescribed.kind === 'rir' ? 'Last set' : (prescribed.kind === 'extra' ? 'Extra set' : `Set ${prescribed.index} of ${count}`),
     title: plan.liftName,
-    lead: isRepOut
+    lead: prescribed.kind === 'rir'
+      ? `${prescribed.targetReps} reps, then rate the reps left: target ${prescribed.targetRir} RIR`
+      : isRepOut
       ? (plan.cap
         ? `Stop ${plan.cap} short of failure, target ${prescribed.targetReps}+`
         : `To failure, target ${prescribed.targetReps}+`)
@@ -1629,21 +1671,24 @@ function openLiftSetSheet(o) {
     reps: logged.reps ?? (isRepOut ? null : prescribed.targetReps ?? null),
     targetReps: prescribed.targetReps,
     repOut: isRepOut ? { liftId, week, target: plan.effectiveRepOut } : null,
+    rir: prescribed.kind === 'rir' ? { liftId, week, target: prescribed.targetRir, goal: count, value: logged.rir ?? null } : null,
     done: logged.done,
     removable: prescribed.kind === 'extra',
-    onLog: (w, r) => {
+    onLog: (w, r, rir) => {
       if (logged.done) {
         logged.weight = w;
         logged.reps = r;
+        if (rir != null) logged.rir = rir;
         save();
         invalidateTm();
         render();
       } else {
-        completeLiftSet(o, w, r);
+        completeLiftSet(o, w, r, rir);
       }
     },
     onClear: () => {
       Object.assign(logged, { weight: null, reps: null, done: false, at: null });
+      delete logged.rir;
       save();
       invalidateTm();
       render();
@@ -1903,6 +1948,7 @@ function carryForward(week, dayIndex, slot, name, fallbackSets) {
 function openSetEditor(cfg) {
   let weight = Number(cfg.weight) || 0;
   let reps = cfg.reps == null ? null : Number(cfg.reps);
+  let rir = cfg.rir ? cfg.rir.value : null;
 
   openSheet(cfg.title, (panel) => {
     const lead = el('div', 'sheet-lead');
@@ -1911,7 +1957,7 @@ function openSetEditor(cfg) {
 
     // Weight. On a last set the weight is almost always the plan and the reps
     // are what matter, so it shrinks to one row to keep everything on screen.
-    const wBox = el('div', `editor-box${cfg.repOut ? ' compact' : ''}`);
+    const wBox = el('div', `editor-box${cfg.repOut || cfg.rir ? ' compact' : ''}`);
     wBox.appendChild(el('div', 'eyebrow', 'Weight'));
     const wRow = el('div', 'big-stepper');
     const wOut = el('div', 'big-value');
@@ -1926,9 +1972,9 @@ function openSetEditor(cfg) {
       chips.appendChild(btn(`jump${c.accent ? ' accent' : ''}`, c.label,
         () => setW(c.value != null ? Number(c.value) : weight + c.delta)));
     }
-    if (!cfg.repOut) wBox.appendChild(chips);
+    if (!cfg.repOut && !cfg.rir) wBox.appendChild(chips);
     const platesLine = el('div', 'editor-foot');
-    if (cfg.plates && !cfg.repOut) wBox.appendChild(platesLine);
+    if (cfg.plates && !cfg.repOut && !cfg.rir) wBox.appendChild(platesLine);
     panel.appendChild(wBox);
 
     // Reps
@@ -1966,11 +2012,30 @@ function openSetEditor(cfg) {
     if (cfg.repOut) rBox.appendChild(preview);
     panel.appendChild(rBox);
 
+    // Last-set RIR programs: how many more reps were left in the set.
+    let rirBtns = [];
+    if (cfg.rir) {
+      const xBox = el('div', 'editor-box');
+      const xHead = el('div', 'eyebrow split');
+      xHead.innerHTML = `<span>Reps left in the tank</span><span>Target ${esc(cfg.rir.target)}</span>`;
+      xBox.appendChild(xHead);
+      const xRow = el('div', 'rep-grid rir-grid');
+      for (let n = 0; n <= 8; n++) {
+        const b = btn('rep', n === 8 ? '8+' : String(n), () => { rir = n; paint(); });
+        if (n === cfg.rir.target) b.classList.add('target');
+        rirBtns.push(b);
+        xRow.appendChild(b);
+      }
+      xBox.appendChild(xRow);
+      xBox.appendChild(preview);
+      panel.appendChild(xBox);
+    }
+
     // Actions
-    const logBtn = btn(`btn ${cfg.repOut ? 'repout' : 'primary'} block big sticky`, '', () => {
-      if (reps == null) return;
+    const logBtn = btn(`btn ${cfg.repOut || cfg.rir ? 'repout' : 'primary'} block big sticky`, '', () => {
+      if (reps == null || (cfg.rir && rir == null)) return;
       closeSheet();
-      cfg.onLog(weight, reps);
+      cfg.onLog(weight, reps, cfg.rir ? rir : undefined);
     });
     panel.appendChild(logBtn);
 
@@ -2012,9 +2077,22 @@ function openSetEditor(cfg) {
             + `<div><b>${verdict}</b><span>Training max ${fmtWeight(tm)} → ${fmtWeight(next.trainingMax)}</span></div>`;
         }
       }
+      if (cfg.rir) {
+        rirBtns.forEach((b, i) => b.setAttribute('aria-pressed', rir === i ? 'true' : 'false'));
+        if (rir == null) {
+          preview.innerHTML = '<span class="delta flat">?</span><div><b>How many more could you have done?</b><span>It sets next week\'s training max.</span></div>';
+        } else {
+          const tm = trainingMax(cfg.rir.liftId, cfg.rir.week);
+          const adj = E.lastSetRirAdjustment({ setsCompleted: cfg.rir.goal, setGoal: cfg.rir.goal, rir, rirTarget: cfg.rir.target });
+          const cls = adj.factor > 0 ? 'up' : adj.factor < 0 ? 'down' : 'flat';
+          preview.innerHTML = `<span class="delta ${cls}">${adj.factor > 0 ? '+' : ''}${(adj.factor * 100).toFixed(1)}%</span>`
+            + `<div><b>${esc(adj.label)}</b><span>Training max ${fmtWeight(tm)} → ${fmtWeight(tm * (1 + adj.factor))}</span></div>`;
+        }
+      }
       const action = cfg.done ? 'Save' : 'Log';
-      logBtn.textContent = reps == null ? 'Pick reps' : `${action} ${fmtNum(weight)} × ${reps}`;
-      logBtn.disabled = reps == null;
+      const needRir = cfg.rir && rir == null;
+      logBtn.textContent = reps == null ? 'Pick reps' : needRir ? 'Rate the reps left' : `${action} ${fmtNum(weight)} × ${reps}${cfg.rir ? ` @ ${rir} RIR` : ''}`;
+      logBtn.disabled = reps == null || needRir;
     }
     paint();
   });
@@ -2089,8 +2167,7 @@ function renderProgram(root) {
       });
       row.appendChild(avatar(plan.liftName, LIFT_COLOR[liftId] || 'blue', 0));
       const text = el('span', 'grow');
-      const normal = plan.deload ? plan.sets.length : plan.sets.length - 1;
-      text.innerHTML = `<b>${esc(plan.liftName)}</b><span>${normal} × ${plan.normalReps}${plan.deload ? '' : ` + ${plan.effectiveRepOut}+`} · ${Math.round(plan.intensity * 1000) / 10}%</span>`;
+      text.innerHTML = `<b>${esc(plan.liftName)}</b><span>${esc(planLine(plan))} · ${Math.round(plan.intensity * 1000) / 10}%</span>`;
       row.appendChild(text);
       row.appendChild(el('span', 'list-end', fmtWeight(plan.weight)));
       card.appendChild(row);
@@ -2431,7 +2508,7 @@ function liftHistory(liftId, beforeWeek = E.TOTAL_WEEKS + 1) {
     const best = Math.max(...sets.map((x) => E.estimateOneRepMax(Number(x.weight), Number(x.reps))));
     const r = repOutResult(liftId, w);
     out.push({ week: w, sets, best, at: sessionTime(s), result: r,
-      factor: r ? E.trainingMaxAdjustment(r.reps, r.effectiveTarget).factor : null });
+      factor: r ? r.factor : null });
   }
   return out;
 }
@@ -2491,7 +2568,7 @@ function liftProjection(liftId) {
   const factors = [];
   for (let w = 1; w <= E.TOTAL_WEEKS; w++) {
     const r = repOutResult(liftId, w);
-    if (r) factors.push(E.trainingMaxAdjustment(r.reps, r.effectiveTarget).factor);
+    if (r) factors.push(r.factor);
   }
   const pace = factors.length ? factors.reduce((a, b) => a + b, 0) / factors.length : 0;
   const projected = s.series.slice();
@@ -2544,8 +2621,7 @@ function renderHome(root) {
       const row = el('div', 'next-row');
       row.appendChild(avatar(plan.liftName, LIFT_COLOR[liftId] || 'blue', 0, 'small'));
       const text = el('span', 'grow');
-      const normal = plan.deload ? plan.sets.length : plan.sets.length - 1;
-      text.innerHTML = `<b>${esc(plan.liftName)}</b><span>${esc(fmtWeight(plan.weight))} · ${normal} × ${plan.normalReps}${plan.deload ? '' : ` + ${plan.effectiveRepOut}+`}</span>`;
+      text.innerHTML = `<b>${esc(plan.liftName)}</b><span>${esc(fmtWeight(plan.weight))} · ${esc(planLine(plan))}</span>`;
       row.appendChild(text);
       if (next.week > 1) {
         const before = liftPlan(liftId, next.week - 1).weight;
@@ -2740,12 +2816,12 @@ function renderSummary(root) {
     const tmNext = week < E.TOTAL_WEEKS ? trainingMax(liftId, week + 1) : tmNow;
     let sub;
     if (E.isDeloadWeek(week)) sub = 'Deload week, no last set';
-    else if (r) sub = `Last set ${r.reps} of ${r.effectiveTarget}`;
+    else if (r) sub = r.text;
     else sub = 'Last set not logged yet';
     text.innerHTML = `<b>${esc(name)}</b><span>${esc(sub)}</span>`;
     head.appendChild(text);
     if (r) {
-      const adj = E.trainingMaxAdjustment(r.reps, r.effectiveTarget);
+      const adj = { factor: r.factor };
       const d = el('span', `delta ${adj.factor > 0 ? 'up' : adj.factor < 0 ? 'down' : 'flat'}`);
       d.textContent = adj.factor === 0 ? 'held' : `${adj.factor > 0 ? '+' : ''}${(adj.factor * 100).toFixed(1)}%`;
       head.appendChild(d);
@@ -2754,7 +2830,7 @@ function renderSummary(root) {
     if (week < E.TOTAL_WEEKS) {
       const np = liftPlan(liftId, week + 1);
       const tmText = Math.abs(tmNext - tmNow) > 0.01 ? `${fmtNum(Math.round(tmNow * 10) / 10)} → ${fmtWeight(tmNext)}` : fmtWeight(tmNow);
-      const nextText = np.deload ? `${fmtWeight(np.weight)} deload` : `${fmtWeight(np.weight)} × ${np.effectiveRepOut}+`;
+      const nextText = np.deload ? `${fmtWeight(np.weight)} deload` : `${fmtWeight(np.weight)} · ${planLine(np)}`;
       const foot = el('div', 'change-item-foot');
       foot.innerHTML = `TM ${esc(tmText)} · next week <b>${esc(nextText)}</b>`;
       row.appendChild(foot);
@@ -2888,10 +2964,9 @@ function renderLiftDetail(root) {
     const plan = liftPlan(liftId, w);
     const row = el('div', 'list-row static');
     const text = el('span', 'grow');
-    const normal = plan.deload ? plan.sets.length : plan.sets.length - 1;
-    text.innerHTML = `<b>Week ${w}</b><span class="${plan.deload ? 'deload-text' : ''}">${plan.deload ? 'Deload · 60%' : `${weekLabel(w)} · ${Math.round(plan.intensity * 1000) / 10}%`}</span>`;
+    text.innerHTML = `<b>Week ${w}</b><span class="${plan.deload ? 'deload-text' : ''}">${plan.deload ? `Deload · ${Math.round(plan.intensity * 1000) / 10}%` : `${weekLabel(w)} · ${Math.round(plan.intensity * 1000) / 10}%`}</span>`;
     row.appendChild(text);
-    row.appendChild(el('span', 'list-mid', plan.deload ? `${plan.sets.length} × ${plan.normalReps}` : `${normal} × ${plan.normalReps} + ${plan.effectiveRepOut}+`));
+    row.appendChild(el('span', 'list-mid', planLine(plan)));
     row.appendChild(el('span', 'list-end', fmtWeight(plan.weight)));
     list.appendChild(row);
   }

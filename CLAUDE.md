@@ -81,7 +81,7 @@ the user lifts wrong weights.
 - Every constant comes from the spreadsheet, with the cell reference in a comment. Do
   not "clean up" a table into a formula — the workbook hard-codes exceptions, such as 11
   reps at 67.5% where the formula gives 10.
-- `selfTest()` asserts 84 values against known cells. **It must keep passing.** Run it:
+- `selfTest()` asserts 102 values against known cells. **It must keep passing.** Run it:
   ```
   node -e "require('./SBS-PWA/engine.js').selfTest().forEach(f => console.log(f))"
   ```

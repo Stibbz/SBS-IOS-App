@@ -2,8 +2,8 @@
    SBS programs - calculation engine
    ----------------------------------------------------------------------------
    A faithful port of the Stronger By Science (Greg Nuckols) program workbooks:
-   "SBS Hypertrophy Template.xlsx" and "SBS Strength Program reps to
-   failure.xlsx" so far, each in PROGRAMS below, plus the LF day sheets. Every
+   "SBS Hypertrophy Template.xlsx", "SBS Strength Program reps to
+   failure.xlsx" and "SBS Strength Program last set RIR.xlsx" so far, each in PROGRAMS below, plus the LF day sheets. Every
    table and coefficient was read out of the workbooks rather than
    reconstructed from memory. Cell references (the same layout in each file):
 
@@ -63,6 +63,7 @@ const PROGRAMS = {
      hard-coded 11 where the formula gives 10. Written out literally. */
   hypertrophy: {
     id: 'hypertrophy',
+    style: 'repout', // sets, then one set to failure against a rep target
     sets: 4, // H6:H15
     mainIntensity: [0.700, 0.725, 0.750, 0.725, 0.750, 0.775, 0.600, 0.725, 0.750, 0.775, 0.750, 0.775, 0.800, 0.600, 0.750, 0.775, 0.800, 0.775, 0.800, 0.825, 0.600],
     auxIntensity: [0.650, 0.675, 0.700, 0.675, 0.700, 0.725, 0.550, 0.675, 0.700, 0.725, 0.700, 0.725, 0.750, 0.550, 0.700, 0.725, 0.750, 0.725, 0.750, 0.775, 0.550],
@@ -78,11 +79,30 @@ const PROGRAMS = {
      points lower (LF file: C64 "=C60-0.1"); its deloads drop them to 50%. */
   rtf: {
     id: 'rtf',
+    style: 'repout',
     sets: 5, // H6:H15
     mainIntensity: [0.700, 0.750, 0.800, 0.725, 0.775, 0.825, 0.600, 0.750, 0.800, 0.850, 0.775, 0.825, 0.875, 0.600, 0.800, 0.850, 0.900, 0.850, 0.900, 0.950, 0.600],
     auxIntensity: [0.600, 0.650, 0.700, 0.625, 0.675, 0.725, 0.500, 0.650, 0.700, 0.750, 0.675, 0.725, 0.775, 0.500, 0.700, 0.750, 0.800, 0.750, 0.800, 0.850, 0.500],
     normalReps: repTable([8, 8, 8, 8, 7, 7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1, 1, 1, 1]),
     lastReps: repTable([18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1, 1, 1]),
+    defaults: {
+      squat: 'Squat', bench: 'Bench Press', deadlift: 'Deadlift', ohp: 'OHP',
+      squatAux1: 'Front Squat', squatAux2: 'Paused Squat', benchAux1: 'Close Grip Bench',
+      benchAux2: 'Incline Press', deadliftAux: 'Sumo Deadlift', ohpAux: 'Push Press'
+    }
+  },
+  /* "SBS Strength Program last set RIR.xlsx" (and LF). Every set has the same
+     reps (C32:W32, "Rep target"); the last one is rated in reps in reserve
+     against C46:W46 ("Last set RIR target"). Intensities, sets and default
+     lifts are the RTF file's. */
+  rir: {
+    id: 'rir',
+    style: 'lastSetRir',
+    sets: 5, // H6:H15
+    mainIntensity: [0.700, 0.750, 0.800, 0.725, 0.775, 0.825, 0.600, 0.750, 0.800, 0.850, 0.775, 0.825, 0.875, 0.600, 0.800, 0.850, 0.900, 0.850, 0.900, 0.950, 0.600],
+    auxIntensity: [0.600, 0.650, 0.700, 0.625, 0.675, 0.725, 0.500, 0.650, 0.700, 0.750, 0.675, 0.725, 0.775, 0.500, 0.700, 0.750, 0.800, 0.750, 0.800, 0.850, 0.500],
+    normalReps: repTable([8, 8, 8, 8, 7, 7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1, 1, 1, 1]),
+    rirTargets: repTable([3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1, 0, 0]),
     defaults: {
       squat: 'Squat', bench: 'Bench Press', deadlift: 'Deadlift', ohp: 'OHP',
       squatAux1: 'Front Squat', squatAux2: 'Paused Squat', benchAux1: 'Close Grip Bench',
@@ -132,7 +152,36 @@ function lookupRepTable(table, intensity) {
 }
 
 const normalSetReps = (intensity, programId) => lookupRepTable(programOf(programId).normalReps, intensity);
-const lastSetReps = (intensity, programId) => lookupRepTable(programOf(programId).lastReps, intensity);
+const lastSetReps = (intensity, programId) => {
+  const p = programOf(programId);
+  return p.lastReps ? lookupRepTable(p.lastReps, intensity) : null;
+};
+const lastSetRirTarget = (intensity, programId) => {
+  const p = programOf(programId);
+  return p.rirTargets ? lookupRepTable(p.rirTargets, intensity) : null;
+};
+
+/* --------------------------------------------------------------------------
+   Last-set RIR autoregulation
+   The weekly sheets' TM cell (3x!J4 in the last-set RIR workbook), in order:
+     sets completed 2+ short of the goal        -> I6 (-5%)
+     1 set short, or last-set RIR below target  -> J6 (-2%)
+     RIR on target                              -> K6 (0)
+     1, 2, 3, 4 above target                    -> L6:O6 (+0.5% .. +2%)
+     5+ above                                   -> P6 (+3%)
+   Labels are Quick Setup I5:P5.
+   -------------------------------------------------------------------------- */
+function lastSetRirAdjustment({ setsCompleted, setGoal, rir, rirTarget }) {
+  const short = setsCompleted - setGoal;
+  const out = (factor, label) => ({ factor, label });
+  if (short < -1.9) return out(-0.05, '2+ fewer sets completed');
+  if (short === -1) return out(-0.02, '1 fewer set completed');
+  if (rir == null || rir < rirTarget) return out(-0.02, 'Last set below RIR target');
+  const d = rir - rirTarget;
+  if (d === 0) return out(0, 'Set target completed; last at RIR target');
+  if (d > 4.1) return out(0.03, '5 above RIR target');
+  return out([0.005, 0.01, 0.015, 0.02][d - 1], `${d} above RIR target`);
+}
 
 /* --------------------------------------------------------------------------
    Training-max autoregulation
@@ -228,7 +277,8 @@ const alternativesWith = (squatAlts) => ({
 });
 const ALTERNATIVES_BY_PROGRAM = {
   hypertrophy: alternativesWith(SQUAT_ALTS),
-  rtf: alternativesWith(STRENGTH_SQUAT_ALTS)
+  rtf: alternativesWith(STRENGTH_SQUAT_ALTS),
+  rir: alternativesWith(STRENGTH_SQUAT_ALTS)
 };
 const ALTERNATIVES = ALTERNATIVES_BY_PROGRAM.hypertrophy;
 const alternativesFor = (slotId, programId) => (ALTERNATIVES_BY_PROGRAM[programId || activeProgram] || ALTERNATIVES)[slotId] || [];
@@ -320,7 +370,7 @@ const LF = ['lf3x', 'lf4x', 'lf5xa', 'lf5xb', 'lf6x'];
 const PROGRAM_LIST = [
   { id: 'hypertrophy', ready: true, frequencies: [...FULL_BODY, ...LF] },
   { id: 'rtf', ready: true, frequencies: [...FULL_BODY, ...LF] },
-  { id: 'rir', ready: false, frequencies: [...FULL_BODY, ...LF] },
+  { id: 'rir', ready: true, frequencies: [...FULL_BODY, ...LF] },
   { id: 'strength', ready: false, frequencies: [...FULL_BODY, ...LF] },
   { id: 'lp', ready: false, frequencies: ['3x', '4x', '5x', '6x', ...LF] },
   { id: 'novice', ready: false, frequencies: ['3x', '4x', '5x'] }
@@ -375,6 +425,16 @@ function prescribe(opts) {
   // Deload weeks type the reps in rather than looking them up: every set is
   // 5 reps (3x!AS5, CP5 and the week-21 column hold 5.0 in each workbook).
   const normalReps = deload ? DELOAD_REPS : normalSetReps(intensity, program);
+  if (programOf(program).style === 'lastSetRir') {
+    // Every set alike; the last one is rated in reps in reserve (not on deloads).
+    const rirTarget = deload ? null : lastSetRirTarget(intensity, program);
+    const list = [];
+    for (let i = 0; i < sets; i++) {
+      const last = !deload && i === sets - 1;
+      list.push({ index: i + 1, kind: last ? 'rir' : 'normal', weight, targetReps: normalReps, targetRir: last ? rirTarget : null });
+    }
+    return { intensity, weight, deload, normalReps, repOutTarget: null, rirTarget, sets: list };
+  }
   const repOutTarget = deload ? null : lastSetReps(intensity, program);
 
   const setList = [];
@@ -547,6 +607,28 @@ function selfTest() {
   expect('RTF prescribe: 4 normal + 1 rep out', prescribe({ trainingMax: 490, week: 1, isAux: false, program: 'rtf' }).sets.length, 5);
   expect('LF 3x Day 1 has squat and deadlift (LF 3x sheet)', splitFor('lf3x')[0].lifts.join() === 'squat,deadlift,squatAux1' ? 1 : 0, 1);
 
+  // Last-set RIR workbook, 3x sheet cached values (TM 490 squat).
+  const rirW1 = prescribe({ trainingMax: 490, week: 1, isAux: false, program: 'rir' });
+  expect('RIR W1 Squat B5', rirW1.weight, 342.5);
+  expect('RIR W1 reps C5', rirW1.normalReps, 5);
+  expect('RIR W1 RIR target D5', rirW1.rirTarget, 3);
+  expect('RIR W1 set goal E5', rirW1.sets.length, 5);
+  const rirW2 = prescribe({ trainingMax: 490, week: 2, isAux: false, program: 'rir' });
+  expect('RIR W2 Squat J5', rirW2.weight, 367.5);
+  expect('RIR W2 reps K5', rirW2.normalReps, 4);
+  expect('RIR W2 RIR target L5', rirW2.rirTarget, 2);
+  expect('RIR W20 RIR target EZ5', prescribe({ trainingMax: 490, week: 20, isAux: false, program: 'rir' }).rirTarget, 1);
+  expect('RIR W20 Squat EX5', prescribe({ trainingMax: 490, week: 20, isAux: false, program: 'rir' }).weight, 465);
+  expect('RIR W7 deload AX5', prescribe({ trainingMax: 490, week: 7, isAux: false, program: 'rir' }).weight, 295);
+  expect('RIR W7 deload reps AY5', prescribe({ trainingMax: 490, week: 7, isAux: false, program: 'rir' }).normalReps, 5);
+  // J4's nested IF: sets short first, then RIR against target.
+  expect('RIR 2 sets short', lastSetRirAdjustment({ setsCompleted: 3, setGoal: 5, rir: 5, rirTarget: 3 }).factor, -0.05);
+  expect('RIR 1 set short', lastSetRirAdjustment({ setsCompleted: 4, setGoal: 5, rir: 5, rirTarget: 3 }).factor, -0.02);
+  expect('RIR below target', lastSetRirAdjustment({ setsCompleted: 5, setGoal: 5, rir: 2, rirTarget: 3 }).factor, -0.02);
+  expect('RIR on target', lastSetRirAdjustment({ setsCompleted: 5, setGoal: 5, rir: 3, rirTarget: 3 }).factor, 0);
+  expect('RIR +2', lastSetRirAdjustment({ setsCompleted: 5, setGoal: 5, rir: 5, rirTarget: 3 }).factor, 0.01);
+  expect('RIR +5', lastSetRirAdjustment({ setsCompleted: 5, setGoal: 5, rir: 8, rirTarget: 3 }).factor, 0.03);
+
   if (failures.length) {
     console.error('[SBS engine] self-test failures:\n' + failures.join('\n'));
   }
@@ -559,6 +641,8 @@ const SBSEngine = {
   isDeloadWeek,
   normalSetReps,
   lastSetReps,
+  lastSetRirTarget,
+  lastSetRirAdjustment,
   trainingMaxAdjustment,
   nextTrainingMax,
   trainingMaxFromSingleAt8,
