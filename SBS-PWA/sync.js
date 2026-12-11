@@ -111,7 +111,8 @@ function stateToDocs(state) {
       version: state.version ?? 1,
       profile: state.profile,
       config: state.config,
-      cycle: state.cycle
+      cycle: state.cycle,
+      cycles: state.cycles || []
     }
   };
   for (const [key, session] of Object.entries(state.sessions || {})) {
