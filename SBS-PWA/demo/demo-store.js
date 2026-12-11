@@ -43,9 +43,22 @@
     s.cycle.startedOn = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
     s.cycle.currentWeek = WEEKS_DONE + 1;
 
+    // A full plan: upper back and two isolation exercises a day (synthetic).
+    const EXTRAS = [
+      { upperBack: 'Chest supported rows', accessories: [
+        { name: 'Cable curls', sets: 3, reps: '10–15', muscles: ['Biceps'], w: 15 },
+        { name: 'Calf raises', sets: 3, reps: '10–15', muscles: ['Calves'], w: 60 }] },
+      { upperBack: 'Pull-ups', accessories: [
+        { name: 'Lateral raises', sets: 3, reps: '12–20', muscles: ['Shoulders'], w: 10 },
+        { name: 'Triceps pushdowns', sets: 3, reps: '10–15', muscles: ['Triceps'], w: 25 }] },
+      { upperBack: 'Barbell rows', accessories: [
+        { name: 'Hammer curls', sets: 3, reps: '8–12', muscles: ['Biceps'], w: 14 },
+        { name: 'Cable crunches', sets: 3, reps: '10–15', muscles: ['Core'], w: 30 }] }
+    ];
+    s.config.extras = EXTRAS.map((x) => ({ upperBack: x.upperBack, accessories: x.accessories.map(({ w, ...a }) => a) }));
+
     const split = E.SPLITS['3x'];
     const tm = { ...START };
-    const ub = ['Chest supported rows', 'Pull-ups', 'Barbell rows'];
     for (let w = 1; w <= WEEKS_DONE + 1; w++) {
       split.forEach((day, d) => {
         if (w === WEEKS_DONE + 1 && d >= DAYS_DONE_IN_LAST_WEEK) return;
@@ -69,18 +82,19 @@
             tm[id] = E.nextTrainingMax({ trainingMax: tm[id], week: w, repsAchieved: sets[sets.length - 1].reps, repOutTarget: last.targetReps }).trainingMax;
           }
         }
-        const ubName = ub[d % ub.length];
+        const ubName = EXTRAS[d].upperBack;
         const ubWeight = ubName === 'Pull-ups' ? 0 : 50 + 2.5 * (w - 1);
         session.upperBack = {
           name: ubName,
           sets: [0, 1, 2].map((i) => ({ weight: ubWeight, reps: 10 - i + (w % 2), done: true, at: tick() }))
         };
-        if (d === 1) {
+        for (const a of EXTRAS[d].accessories) {
           session.accessories.push({
-            name: 'Lateral raises',
-            sets: [0, 1, 2].map(() => ({ weight: 10, reps: 12 + Math.min(4, w), done: true, at: tick() }))
+            name: a.name, target: a.reps, planned: true,
+            sets: [0, 1, 2].map((i) => ({ weight: a.w + (w > 3 ? 2.5 : 0), reps: 12 - i + Math.min(3, w - 1), done: true, at: tick() }))
           });
         }
+        session.planSig = JSON.stringify(s.config.extras[d]);
         session.finishedAt = tick();
         if (w === 3 && d === 2) session.notes = 'Grip went before the legs on the last set.';
         s.sessions[`${w}-${d}`] = session;

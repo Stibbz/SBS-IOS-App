@@ -1068,3 +1068,55 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .review-tm { display: flex; justify-content: space-between; gap: 8px; font-size: 0.9rem; color: var(--ink-dim); padding: 6px 0; border-bottom: 1px solid var(--line, rgba(255,255,255,0.06)); }
 .review-tm b { color: var(--ink); font-weight: 600; white-space: nowrap; }
 .review-teaser { margin-bottom: 12px; }
+
+/* ---------- Workout page: one card per exercise ------------------------- */
+.ex-stack { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; }
+.ex-card { padding: 0; scroll-margin-top: calc(var(--safe-top) + 12px); }
+.ex-card-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 16px; text-align: left; min-height: 64px; }
+.ex-card-head .grow { flex: 1; min-width: 0; }
+.ex-card-head .grow b { display: block; font-weight: 600; font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-card-head .grow span { display: block; font-size: 0.84rem; color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-card.is-done:not(.open) .ex-card-head { opacity: 0.62; }
+.ex-card.open { box-shadow: inset 0 0 0 1.5px var(--raised-2); }
+.ex-ok { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--done); color: var(--on-white); }
+.ex-ok svg { width: 14px; height: 14px; }
+.ex-card-body { padding: 0 16px 14px; }
+.ex-meta { font-size: 0.84rem; color: var(--ink-dim); margin: -4px 0 10px; }
+.ex-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.ex-actions .add-pill { margin: 0 0 0 auto; }
+.ex-stack .list-row.add { border-radius: var(--r-xl); }
+
+/* Logged sets step back; sets still to come wait quietly. */
+.set.is-done .set-circle { background: var(--raised); border-color: var(--raised); color: var(--c); }
+.set.is-done .set-main b { color: var(--ink-dim); }
+.set.is-done .barbell { opacity: 0.45; }
+.set:not(.is-done):not(.is-next) { opacity: 0.6; }
+.set.is-warmup .set-main b { font-size: 1.5rem; }
+.set.is-warmup .set-label { color: var(--ink-faint); }
+
+/* ---------- Program planner -------------------------------------------- */
+.plan-lift { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); width: 100%; text-align: left; }
+.plan-lift.off .plan-lift-name b { color: var(--ink-dim); }
+.plan-lift-name { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; }
+.plan-lift-name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-lift-name span { font-size: 0.82rem; color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.round-btn.small { width: 36px; height: 36px; }
+.round-btn.small svg { width: 16px; height: 16px; }
+.plan-add { display: block; width: 100%; text-align: left; padding: 10px 0 14px; color: var(--blue); font-weight: 600; font-size: 0.92rem; border-top: 1px solid var(--line); }
+.balance { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 6px; }
+.balance-row { display: grid; grid-template-columns: 78px 1fr 30px 56px; align-items: center; gap: 10px; font-size: 0.9rem; }
+.balance-row.none { opacity: 0.5; }
+.balance-name { color: var(--ink-dim); }
+.balance-bar { height: 8px; background: var(--raised); border-radius: 4px; overflow: hidden; }
+.balance-bar i { display: block; height: 100%; background: var(--blue); border-radius: 4px; }
+.balance-row b { text-align: right; font-weight: 700; }
+.balance-row small { color: var(--ink-faint); font-size: 0.8rem; }
+.steps { display: flex; gap: 6px; margin: -4px 0 16px; }
+.step-dot { flex: 1; height: 4px; border-radius: 2px; background: var(--raised-2); }
+.step-dot.on { background: var(--white); }
+.step-dot.done { background: var(--done); }
+.setup-nav { display: flex; gap: 10px; margin: 18px 0 8px; }
+.setup-nav .btn { flex: 1; }
+.plan-sum { padding: 9px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; }
+.plan-sum span { font-size: 0.86rem; color: var(--ink-dim); }
+.btn.danger { color: var(--warn); }

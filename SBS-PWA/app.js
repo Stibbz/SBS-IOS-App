@@ -24,6 +24,8 @@ function defaultState() {
       hrRest: 60,
       hrMax: 188,
       audioCue: true,
+      // 'bell' (a boxing-ring bell, like a round starting) or 'beep'.
+      restSound: 'bell',
       vibrateCue: true,
       keepAwake: true
     },
@@ -87,8 +89,30 @@ const isConfigured = () =>
 const hasTm = (liftId) => Number(state.config.lifts[liftId]?.startTm) > 0;
 /** Training days, each with only the lifts that have a training max: a lift
     without one is not in the program yet, so it must not hold a day open. */
-const days = () => (E.SPLITS[state.config.frequency] || E.SPLITS['3x'])
+const days = () => programSplit()
   .map((d) => ({ ...d, lifts: d.lifts.filter(hasTm) }));
+
+/**
+ * The week's training days with every lift slot on one of them. The workbook's
+ * day template for the chosen frequency is the default; the program planner
+ * can move a lift to another day (config.dayOf), which only changes where it
+ * is trained. Each lift stays on exactly one day a week, as the program needs.
+ */
+function programSplit() {
+  const base = E.SPLITS[state.config.frequency] || E.SPLITS['3x'];
+  const dayOf = state.config.dayOf || {};
+  if (!Object.keys(dayOf).length) return base;
+  const out = base.map((d) => ({ ...d, lifts: [] }));
+  base.forEach((d, i) => {
+    for (const id of d.lifts) {
+      const want = Number.isInteger(dayOf[id]) && dayOf[id] >= 0 && dayOf[id] < base.length ? dayOf[id] : i;
+      out[want].lifts.push(id);
+    }
+  });
+  // Main lifts lead their day, as in the workbook.
+  for (const d of out) d.lifts.sort((a, b) => (E.isMainLift(b) ? 1 : 0) - (E.isMainLift(a) ? 1 : 0));
+  return out;
+}
 /* Sessions are filed by week and day. Cycle 1 keeps the original "week-day"
    keys; later cycles prefix theirs ("c2:week-day"), so an earlier cycle's log
    stays on file, untouched, after the next one starts. */
@@ -109,7 +133,26 @@ function cycleSessions() {
 }
 
 function dayIndexFor(liftId) {
-  return (E.SPLITS[state.config.frequency] || E.SPLITS['3x']).findIndex((d) => d.lifts.includes(liftId));
+  return programSplit().findIndex((d) => d.lifts.includes(liftId));
+}
+
+/**
+ * The day a lift was actually trained in a given week. Normally its planned
+ * day, but a lift moved to another day mid-cycle keeps its earlier weeks: the
+ * log is searched across the week rather than trusting today's plan.
+ */
+function liftDayIn(week, liftId) {
+  const home = dayIndexFor(liftId);
+  const has = (d) => {
+    const e = state.sessions[sessionKey(week, d)]?.lifts?.[liftId];
+    return !!e && (e.sets?.some((x) => x.done) || e.single8 > 0 || Number(e.setCount) >= 1);
+  };
+  if (home >= 0 && has(home)) return home;
+  for (let d = 0; d < 7; d++) if (d !== home && has(d)) return d;
+  return home;
+}
+function liftEntryIn(week, liftId) {
+  return state.sessions[sessionKey(week, liftDayIn(week, liftId))]?.lifts?.[liftId];
 }
 
 function setsFor(liftId) {
@@ -120,7 +163,7 @@ function setsFor(liftId) {
  *  screen stores an override on that session's entry, so changing today's
  *  count never moves the rep-out set of weeks already logged. */
 function setCountFor(liftId, week) {
-  const entry = state.sessions[sessionKey(week, dayIndexFor(liftId))]?.lifts?.[liftId];
+  const entry = liftEntryIn(week, liftId);
   const n = Number(entry?.setCount);
   return n >= 1 ? n : setsFor(liftId);
 }
@@ -157,10 +200,8 @@ function trainingMax(liftId, week) {
 
   const lift = state.config.lifts[liftId];
   let tm = Number(lift?.startTm) || 0;
-  const dIdx = dayIndexFor(liftId);
-
   for (let w = 1; w <= week; w++) {
-    const entry = state.sessions[sessionKey(w, dIdx)]?.lifts?.[liftId];
+    const entry = liftEntryIn(w, liftId);
 
     // Single @8 for this week overrides the training max for this week on.
     const single = Number(entry?.single8);
@@ -200,8 +241,7 @@ function invalidateTm() { tmCache.clear(); }
  */
 function repOutResult(liftId, week) {
   if (E.isDeloadWeek(week)) return null;
-  const dIdx = dayIndexFor(liftId);
-  const entry = state.sessions[sessionKey(week, dIdx)]?.lifts?.[liftId];
+  const entry = liftEntryIn(week, liftId);
   if (!entry?.sets?.length) return null;
 
   const isAux = !E.isMainLift(liftId);
@@ -394,8 +434,57 @@ function beep(times = 2) {
   }
 }
 
+/**
+ * A ring bell, struck three times like the start of a round. Synthesised
+ * here (no audio file): a few inharmonic partials of a struck bell, each with
+ * its own decay, plus a short click for the hammer.
+ */
+function bell(strikes = 3) {
+  if (!audioCtx || !state.profile.audioCue) return;
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  const base = 1150;
+  const partials = [[1, 0.5, 1.6], [2.32, 0.28, 1.1], [3.06, 0.18, 0.8], [4.16, 0.12, 0.55], [5.43, 0.07, 0.35]];
+  const master = audioCtx.createGain();
+  master.gain.value = 0.32;
+  master.connect(audioCtx.destination);
+  const now = audioCtx.currentTime + 0.02;
+  for (let k = 0; k < strikes; k++) {
+    const t = now + k * 0.32;
+    for (const [ratio, amp, decay] of partials) {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = base * ratio;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(amp, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+      osc.connect(g).connect(master);
+      osc.start(t);
+      osc.stop(t + decay + 0.05);
+    }
+    // The hammer: a few milliseconds of filtered noise.
+    const len = Math.floor(audioCtx.sampleRate * 0.012);
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 2500;
+    const ng = audioCtx.createGain();
+    ng.gain.value = 0.35;
+    src.connect(hp).connect(ng).connect(master);
+    src.start(t);
+  }
+}
+
+function playRestSound() {
+  if (state.profile.restSound === 'beep') beep(2); else bell(3);
+}
+
 function cueReady() {
-  beep(2);
+  playRestSound();
   if (state.profile.vibrateCue && navigator.vibrate) {
     try { navigator.vibrate([120, 70, 120]); } catch { /* unsupported */ }
   }
@@ -535,6 +624,7 @@ const ICONS = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>',
   next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>'
 };
 
@@ -560,6 +650,7 @@ function render() {
   else if (view === 'lift') renderLiftDetail(root);
   else if (view === 'history') renderHistory(root);
   else if (view === 'review') renderReview(root);
+  else if (view === 'plan') renderPlan(root);
   else if (view === 'today') renderToday(root);
   else if (view === 'exercise') renderExercisePage(root);
   else if (view === 'program') renderProgram(root);
@@ -726,6 +817,54 @@ function avatar(name, color, pct, size) {
   return a;
 }
 
+/**
+ * Copy the plan's upper back and accessories into a workout. Runs when the
+ * workout is opened, and again only if the plan changed since. Anything
+ * already logged, or added just for this workout, stays as it is.
+ */
+function seedExtras(week, dayIndex) {
+  const session = ensureSession(week, dayIndex);
+  if (session.finishedAt) return;
+  const plan = dayExtras()[dayIndex];
+  if (!plan) return;
+  const sig = JSON.stringify(plan);
+  if (session.planSig === sig) return;
+  const logged = (h) => !!h?.sets?.some((x) => x.done);
+  const sized = (sets, n) => {
+    const out = sets.slice();
+    while (out.length < n) {
+      const last = out[out.length - 1];
+      out.push({ weight: null, reps: null, done: false, prevWeight: last?.prevWeight ?? null, prevReps: last?.prevReps ?? null });
+    }
+    while (out.length > n && !out[out.length - 1].done) out.pop();
+    return out;
+  };
+
+  if (!logged(session.upperBack)) {
+    const name = plan.upperBack || '';
+    if ((session.upperBack?.name || '') !== name) {
+      session.upperBack = { name, sets: name ? carryForward(week, dayIndex, 'upperBack', name, 3) : [] };
+    }
+  }
+
+  const current = session.accessories || [];
+  const keep = current.filter((a) => a.adhoc || logged(a));
+  const next = [];
+  for (const p of plan.accessories) {
+    const n = Number(p.sets) || 3;
+    const have = keep.find((k) => k.name === p.name);
+    if (have) {
+      keep.splice(keep.indexOf(have), 1);
+      next.push({ ...have, target: p.reps, planned: true });
+    } else {
+      next.push({ name: p.name, target: p.reps, planned: true, sets: sized(carryForward(week, dayIndex, 'accessory', p.name, n), n) });
+    }
+  }
+  session.accessories = next.concat(keep);
+  session.planSig = sig;
+  save();
+}
+
 /** Everything on a training day, in order: programmed lifts, upper back, accessories. */
 function dayItems(week, dayIndex) {
   const session = ensureSession(week, dayIndex);
@@ -755,11 +894,44 @@ function nextItem(items) {
   return items.find((it) => !it.optional && it.done < it.total) || null;
 }
 
+/** Open an exercise on the workout page: it expands and scrolls into view. */
 function openItem(key) {
+  activeItem = key;
+  scrollToItem = key;
+  view = 'today';
+  render();
+}
+
+/** The full page for one exercise: the plan, warm-up, sets and history. */
+function openDetails(key) {
   activeItem = key;
   view = 'exercise';
   render();
   window.scrollTo(0, 0);
+}
+
+let scrollToItem = null;
+function scrollPendingItem() {
+  if (!scrollToItem) return;
+  const key = scrollToItem;
+  scrollToItem = null;
+  const node = document.querySelector(`[data-item="${CSS.escape(key)}"]`);
+  if (node) node.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+/**
+ * After a set is logged: once every set of the open exercise is in, fold it
+ * away and open the next one, so the page always shows what to do now.
+ */
+function advanceWorkout(week, dayIndex) {
+  const items = dayItems(week, dayIndex);
+  const open = items.find((it) => it.key === activeItem);
+  if (open && (open.optional || open.done < open.total)) return;
+  const next = nextItem(items);
+  if (next && next.key !== activeItem) {
+    activeItem = next.key;
+    scrollToItem = next.key;
+  }
 }
 
 /** Centre button: straight to the next set of the workout that is due. */
@@ -778,6 +950,7 @@ function continueWorkout() {
     activeDay = dayIndex;
     save();
   }
+  seedExtras(week, dayIndex);
   const item = nextItem(dayItems(week, dayIndex));
   if (item) openItem(item.key);
   else goToDay(week, dayIndex);
@@ -787,24 +960,32 @@ function renderToday(root) {
   const week = currentWeek();
   if (activeDay >= days().length) activeDay = 0;
   const day = days()[activeDay];
+  seedExtras(week, activeDay);
   const items = dayItems(week, activeDay);
   const session = ensureSession(week, activeDay);
+  const next = nextItem(items);
+  // The open exercise: the one you chose, else whatever is next.
+  if (activeItem == null || (activeItem !== '' && !items.some((it) => it.key === activeItem))) {
+    activeItem = next ? next.key : '';
+  }
 
-  header(root, {
-    eyebrow: `${dayDateLabel(week, activeDay)} · ${weekLabel(week)}${rampNote(week)}`,
-    title: day.name,
-    weekPicker: true
-  });
+  // One workout, one day: no day or week switching here. Back goes home.
+  const bar = el('div', 'topbar');
+  const back = btn('round-btn', null, () => { view = 'home'; render(); window.scrollTo(0, 0); });
+  back.innerHTML = ICONS.back;
+  back.setAttribute('aria-label', 'Back to home');
+  bar.appendChild(back);
+  const mins = session.startedAt && !session.finishedAt ? Math.floor((Date.now() - session.startedAt) / 60000) : null;
+  if (mins != null && mins < 600) bar.appendChild(el('span', 'topbar-note', `${mins} min`));
+  bar.appendChild(el('span', 'spacer'));
+  bar.appendChild(syncPillButton());
+  bar.appendChild(hrButton());
+  root.appendChild(bar);
 
-  // Day switcher
-  const seg = el('div', 'pill-toggle');
-  days().forEach((d, i) => {
-    const b = btn(null, null, () => { activeDay = i; render(); });
-    b.innerHTML = `${esc(d.name)}${isDayComplete(week, i) ? ` <span class="ok">${ICONS.check}</span>` : ''}`;
-    b.setAttribute('aria-pressed', i === activeDay ? 'true' : 'false');
-    seg.appendChild(b);
-  });
-  root.appendChild(seg);
+  const head = el('div', 'page-head');
+  head.appendChild(el('div', 'page-eyebrow', `${dayDateLabel(week, activeDay)} · ${weekLabel(week)}${rampNote(week)}`));
+  head.appendChild(el('h1', null, `${day.name} · Week ${week}`));
+  root.appendChild(head);
 
   if (E.isDeloadWeek(week)) {
     const n = el('div', 'notice deload');
@@ -818,31 +999,25 @@ function renderToday(root) {
 
   root.appendChild(renderSessionCard(week, activeDay, items));
 
-  root.appendChild(el('h2', 'section-title', 'Exercises'));
-  const list = el('section', 'card list');
-  for (const it of items) list.appendChild(itemRow(week, it));
-  const add = btn('list-row add', null, () => openAccessoryNameSheet('', (name) => {
-    session.accessories.push({ name, sets: carryForward(week, activeDay, 'accessory', name, 3) });
+  const list = el('div', 'ex-stack');
+  for (const it of items) list.appendChild(exerciseCard(week, it, it.key === activeItem));
+  const add = btn('list-row add card', null, () => openAccessoryNameSheet('', (name) => {
+    session.accessories.push({ name, adhoc: true, sets: carryForward(week, activeDay, 'accessory', name, 3) });
     save();
     openItem(`acc:${session.accessories.length - 1}`);
   }));
-  add.innerHTML = `<span class="avatar ghost">${ICONS.plus}</span><span class="grow"><b>Add accessory</b></span>`;
+  add.innerHTML = `<span class="avatar ghost">${ICONS.plus}</span><span class="grow"><b>Add an exercise</b><span>Just for today</span></span>`;
   list.appendChild(add);
   root.appendChild(list);
 
-  // One big call to action: start, carry on, or wrap up.
-  const next = nextItem(items);
-  const started = items.some((it) => it.done > 0);
-  let cta;
+  // Everything done: wrapping up is the one thing left.
   if (session.finishedAt) {
-    cta = btn('btn cta done', 'Finished ✓ · See summary', () => openSummary(week, activeDay));
-  } else if (next) {
-    cta = btn('btn cta', null, () => openItem(next.key));
-    cta.innerHTML = `${ICONS.play}<span>${started ? `Continue · ${esc(next.name)}` : 'Start workout'}</span>`;
-  } else {
-    cta = btn('btn cta', 'Finish session', () => toggleFinish(week, activeDay));
+    root.appendChild(btn('btn cta done', 'Finished ✓ · See summary', () => openSummary(week, activeDay)));
+  } else if (!next && items.some((it) => it.done > 0)) {
+    const fin = btn('btn cta', null, () => toggleFinish(week, activeDay));
+    fin.innerHTML = `${ICONS.check}<span>Finish workout</span>`;
+    root.appendChild(fin);
   }
-  root.appendChild(cta);
 
   const notesCard = el('section', 'card');
   notesCard.appendChild(el('h2', 'card-title', 'Notes'));
@@ -852,10 +1027,157 @@ function renderToday(root) {
   notes.value = session.notes || '';
   notes.onchange = () => { session.notes = notes.value; save(); };
   notesCard.appendChild(notes);
-  if (next && !session.finishedAt) {
-    notesCard.appendChild(btn('btn ghost block', 'Finish session early', () => toggleFinish(week, activeDay)));
+  if (next && !session.finishedAt && items.some((it) => it.done > 0)) {
+    notesCard.appendChild(btn('btn ghost block', 'Finish workout early', () => toggleFinish(week, activeDay)));
   }
   root.appendChild(notesCard);
+  setTimeout(scrollPendingItem, 30);
+}
+
+/** One exercise on the workout page. Folded it is one line; open it is the work. */
+function exerciseCard(week, it, open) {
+  const complete = !it.optional && it.total > 0 && it.done >= it.total;
+  const card = el('section', `card ex-card${open ? ' open' : ''}${complete ? ' is-done' : ''}`);
+  card.dataset.item = it.key;
+  const head = btn('ex-card-head', null, () => {
+    activeItem = open ? '' : it.key;
+    if (!open) scrollToItem = it.key;
+    render();
+  });
+  head.setAttribute('aria-expanded', String(open));
+  head.appendChild(avatar(it.optional ? 'Upper back' : it.name, it.color, it.total ? it.done / it.total : 0));
+  const text = el('span', 'grow');
+  text.innerHTML = `<b>${esc(it.optional ? 'Upper back' : it.name)}</b><span>${esc(itemSub(week, it))}</span>`;
+  head.appendChild(text);
+  if (complete) {
+    const ok = el('span', 'ex-ok');
+    ok.innerHTML = ICONS.check;
+    head.appendChild(ok);
+  } else if (it.total) {
+    head.appendChild(el('span', 'list-count', `${it.done}/${it.total}`));
+  }
+  const chev = el('span', `chev${open ? ' up' : ''}`);
+  chev.innerHTML = ICONS.chevron;
+  head.appendChild(chev);
+  card.appendChild(head);
+  if (!open) return card;
+
+  const body = el('div', 'ex-card-body');
+  if (it.kind === 'lift') liftCardBody(body, week, it);
+  else freeCardBody(body, week, it);
+  card.appendChild(body);
+  return card;
+}
+
+function itemSub(week, it) {
+  if (it.kind === 'lift') {
+    const plan = liftPlan(it.liftId, week);
+    const normal = plan.deload ? plan.sets.length : plan.sets.length - 1;
+    return `${fmtWeight(plan.weight)} · ${normal} × ${plan.normalReps}${plan.deload ? '' : ` + ${plan.effectiveRepOut}+`}`;
+  }
+  if (it.kind === 'ub' && it.optional) return 'Pick a row or pull-up';
+  const target = it.holder?.target ? ` · ${it.holder.target} reps` : '';
+  return `${it.total} sets${target} · beat last time`;
+}
+
+function liftCardBody(body, week, it) {
+  const { liftId } = it;
+  const plan = liftPlan(liftId, week);
+  const entry = ensureLiftEntry(week, activeDay, liftId);
+  body.appendChild(el('div', 'ex-meta',
+    `${plan.isAux ? 'Auxiliary' : 'Main lift'} · TM ${fmtWeight(trainingMax(liftId, week))} · ${Math.round(plan.intensity * 1000) / 10}%`));
+
+  const tools = el('div', 'chip-row');
+  const setsBtn = btn('chip-btn', null, () => openSetCountPicker(week, activeDay, liftId));
+  setsBtn.innerHTML = chevron(`${setCountFor(liftId, week)} sets`);
+  tools.appendChild(setsBtn);
+  tools.appendChild(btn(`chip-btn${entry.single8 ? ' on' : ''}`,
+    entry.single8 ? `Single ${fmtWeight(entry.single8)}` : 'Single @8',
+    () => openSingleSheet(week, activeDay, liftId)));
+  tools.appendChild(btn(`chip-btn${entry.notes ? ' on' : ''}`, entry.notes ? 'Note •' : 'Note',
+    () => openNoteSheet(week, activeDay, liftId)));
+  tools.appendChild(btn('chip-btn', 'History', () => openDetails(it.key)));
+  body.appendChild(tools);
+  if (entry.notes) body.appendChild(el('div', 'ex-note', entry.notes));
+
+  const started = entry.sets.some((x) => x.done);
+  // Warm-up first on the main lifts: tick it off, then set 1 lights up.
+  const warm = E.isMainLift(liftId) && !started ? warmupSets(plan.weight) : [];
+  const ticks = entry.warmup || [];
+  const warmPending = warm.length && !entry.warmupSkipped && warm.some((_, i) => !ticks[i]);
+
+  const list = el('section', `sets-list c-${it.color}`);
+  if (warm.length && !entry.warmupSkipped) {
+    let claimedWarm = false;
+    warm.forEach((x, i) => {
+      const done = !!ticks[i];
+      const st = done ? 'done' : (!claimedWarm ? (claimedWarm = true, 'next') : null);
+      const per = x.weight > (Number(state.profile.barWeight) || 0)
+        ? `${fmtNum((x.weight - (Number(state.profile.barWeight) || 0)) / 2)} ${state.profile.units} / side` : 'Empty bar';
+      const row = setRow({
+        label: `Warm-up ${i + 1}`,
+        reps: { circle: done ? '✓' : String(x.reps), text: String(x.reps) },
+        weight: fmtNum(x.weight),
+        sub: per,
+        state: st,
+        onTick: () => {
+          primeAudio();
+          entry.warmup = warm.map((_, j) => (j === i ? !done : !!ticks[j]));
+          save();
+          render();
+        },
+        onEdit: () => {
+          entry.warmup = warm.map((_, j) => (j === i ? !done : !!ticks[j]));
+          save();
+          render();
+        },
+        platesFor: x.weight,
+        plateTitle: `Warm-up ${i + 1}`
+      });
+      row.classList.add('is-warmup');
+      list.appendChild(row);
+    });
+  }
+  let nextClaimed = !!warmPending;
+  const claim = () => { if (nextClaimed) return false; nextClaimed = true; return true; };
+  plan.sets.forEach((prescribed, i) => {
+    list.appendChild(liftSetRow({ week, dayIndex: activeDay, liftId, entry, prescribed, index: i, plan }, claim));
+  });
+  entry.sets.slice(plan.sets.length).forEach((_, j) => {
+    const i = plan.sets.length + j;
+    list.appendChild(liftSetRow({
+      week, dayIndex: activeDay, liftId, entry, index: i, plan,
+      prescribed: { index: i + 1, kind: 'extra', weight: plan.weight, targetReps: plan.normalReps }
+    }, claim));
+  });
+  body.appendChild(list);
+
+  const row = el('div', 'ex-actions');
+  if (warmPending) {
+    row.appendChild(btn('link-btn', 'Skip warm-up', () => { entry.warmupSkipped = true; save(); render(); }));
+  }
+  const add = btn('add-pill', null, () => {
+    entry.sets.push({ weight: null, reps: null, done: false, at: null });
+    save();
+    render();
+  });
+  add.innerHTML = `Add set ${ICONS.plus}`;
+  row.appendChild(add);
+  body.appendChild(row);
+}
+
+function freeCardBody(body, week, it) {
+  const tools = el('div', 'chip-row');
+  freeTools(tools, week, it);
+  body.appendChild(tools);
+  if (it.kind === 'ub' && !it.holder.name) {
+    body.appendChild(el('div', 'card-note', 'Pick today\'s row or pull-up above, and last time\'s numbers carry forward.'));
+    return;
+  }
+  body.appendChild(freeSetList(week, it));
+  const row = el('div', 'ex-actions');
+  row.appendChild(addFreeSetButton(it.holder));
+  body.appendChild(row);
 }
 
 function toggleFinish(week, dayIndex) {
@@ -870,29 +1192,6 @@ function toggleFinish(week, dayIndex) {
   }
   save();
   render();
-}
-
-function itemRow(week, it) {
-  const row = btn(`list-row${it.done && it.done >= it.total ? ' is-done' : ''}`, null, () => openItem(it.key));
-  row.appendChild(avatar(it.name, it.color, it.total ? it.done / it.total : 0));
-  const text = el('span', 'grow');
-  let sub;
-  if (it.kind === 'lift') {
-    const plan = liftPlan(it.liftId, week);
-    const normal = plan.deload ? plan.sets.length : plan.sets.length - 1;
-    sub = `${fmtWeight(plan.weight)} · ${normal} × ${plan.normalReps}${plan.deload ? '' : ` + ${plan.effectiveRepOut}+`}`;
-  } else if (it.kind === 'ub') {
-    sub = it.optional ? 'Pick a row or pull-up' : `${it.total} sets · beat last time`;
-  } else {
-    sub = `${it.total} sets · accessory`;
-  }
-  text.innerHTML = `<b>${esc(it.optional ? 'Upper back' : it.name)}</b><span>${esc(sub)}</span>`;
-  row.appendChild(text);
-  if (it.total) row.appendChild(el('span', 'list-count', `${it.done}/${it.total}`));
-  const chev = el('span', 'list-chev');
-  chev.innerHTML = ICONS.next;
-  row.appendChild(chev);
-  return row;
 }
 
 /** Session at a glance: one bar per exercise, MacroFactor-style, plus totals. */
@@ -945,9 +1244,9 @@ function renderExercisePage(root) {
 
   // Top bar: back to the day, sync, strap
   const bar = el('div', 'topbar');
-  const back = btn('round-btn', null, () => { view = 'today'; render(); window.scrollTo(0, 0); });
+  const back = btn('round-btn', null, () => openItem(it.key));
   back.innerHTML = ICONS.back;
-  back.setAttribute('aria-label', 'Back to the day');
+  back.setAttribute('aria-label', 'Back to the workout');
   bar.appendChild(back);
   const sess = state.sessions[sessionKey(week, activeDay)];
   const mins = sess?.startedAt && !sess.finishedAt ? Math.floor((Date.now() - sess.startedAt) / 60000) : null;
@@ -968,32 +1267,7 @@ function renderExercisePage(root) {
   if (it.kind === 'lift') renderLiftPage(root, title, week, it);
   else renderFreePage(root, title, week, it);
 
-  // Step through the day without going back to the list.
-  const nav = el('div', 'ex-nav');
-  const prev = items[idx - 1];
-  const nextUp = items.slice(idx + 1).find((x) => !x.optional) || items[idx + 1];
-  if (prev) {
-    const p = btn('btn ghost', null, () => openItem(prev.key));
-    p.innerHTML = `${ICONS.back}<span>${esc(prev.optional ? 'Upper back' : prev.name)}</span>`;
-    nav.appendChild(p);
-  }
-  if (nextUp) {
-    const finished = it.total > 0 && it.done >= it.total;
-    const n = btn(`btn ${finished ? 'cta' : 'ghost'}`, null, () => openItem(nextUp.key));
-    n.innerHTML = `<span>${esc(nextUp.optional ? 'Upper back' : nextUp.name)}</span>${ICONS.next}`;
-    nav.appendChild(n);
-  } else {
-    nav.appendChild(btn('btn ghost', 'Back to the day', () => { view = 'today'; render(); window.scrollTo(0, 0); }));
-  }
-  root.appendChild(nav);
-
-  // Everything programmed is done: wrapping up is the obvious next step.
-  const session = ensureSession(week, activeDay);
-  if (!session.finishedAt && !nextItem(items) && items.some((x) => x.done > 0)) {
-    const fin = btn('btn cta', null, () => toggleFinish(week, activeDay));
-    fin.innerHTML = `${ICONS.check}<span>Finish workout</span>`;
-    root.appendChild(fin);
-  }
+  root.appendChild(btn('btn ghost block', 'Back to the workout', () => openItem(it.key)));
 }
 
 function renderLiftPage(root, title, week, it) {
@@ -1190,9 +1464,8 @@ function previousPerformance(liftId, week) {
 
 /** The same set of the same lift in the most recent earlier week it was done. */
 function previousSet(liftId, week, index) {
-  const dIdx = dayIndexFor(liftId);
   for (let w = week - 1; w >= 1; w--) {
-    const s = state.sessions[sessionKey(w, dIdx)]?.lifts?.[liftId]?.sets?.[index];
+    const s = liftEntryIn(w, liftId)?.sets?.[index];
     if (s?.done && s.weight != null && s.reps != null) return { weight: Number(s.weight), reps: Number(s.reps), week: w };
   }
   return null;
@@ -1208,9 +1481,11 @@ function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, p
   if (st) row.classList.add(`is-${st}`);
   if (repOut) row.classList.add('is-repout');
 
-  const circle = btn('set-circle', null, onTick);
+  // A logged set is locked: tapping it opens the editor (with Clear) rather
+  // than silently undoing it.
+  const circle = btn('set-circle', null, st === 'done' ? onEdit : onTick);
   circle.textContent = reps.circle;
-  circle.setAttribute('aria-label', st === 'done' ? `${label} done, tap to undo` : `Log ${label.toLowerCase()}`);
+  circle.setAttribute('aria-label', st === 'done' ? `${label} done, tap to edit` : `Log ${label.toLowerCase()}`);
   row.appendChild(circle);
 
   const body = btn('set-body', null, onEdit);
@@ -1258,13 +1533,6 @@ function liftSetRow(o, claim) {
     onEdit: () => openLiftSetSheet(o),
     onTick: () => {
       primeAudio();
-      if (logged.done) {
-        logged.done = false;
-        save();
-        invalidateTm();
-        render();
-        return;
-      }
       // The last set's reps move the training max, so they are never guessed:
       // ticking it asks for the count instead of assuming the target.
       if (isRepOut && logged.reps == null) { openLiftSetSheet(o); return; }
@@ -1320,6 +1588,7 @@ function completeLiftSet(o, weight, reps) {
   });
   save();
   invalidateTm();
+  advanceWorkout(o.week, o.dayIndex);
   render();
 }
 
@@ -1405,13 +1674,43 @@ function openSetCountPicker(week, dayIndex, liftId) {
 /* ---------- Upper back + accessories ------------------------------------ */
 
 function renderFreePage(root, title, week, it) {
-  const session = ensureSession(week, activeDay);
   const holder = it.holder;
   title.appendChild(el('div', 'page-sub', it.kind === 'ub'
     ? 'Upper back · no set progression, beat last time'
-    : 'Accessory · pick for weak points'));
+    : `Accessory${holder.target ? ` · ${holder.target} reps` : ''} · beat last time`));
 
   const tools = el('div', 'chip-row');
+  freeTools(tools, week, it);
+  root.appendChild(tools);
+
+  if (it.kind === 'ub' && !holder.name) {
+    root.appendChild(el('div', 'notice', 'Two or three upper back sessions a week. Pick today\'s exercise above, '
+      + 'and last time\'s numbers carry forward.'));
+    return;
+  }
+
+  root.appendChild(freeSetList(week, it));
+  root.appendChild(addFreeSetButton(holder));
+
+  const hist = namedHistory(holder.name, sessionKey(week, activeDay));
+  if (hist.length) {
+    root.appendChild(el('h2', 'section-title', 'History'));
+    const card = el('section', 'card hist');
+    for (const h of hist.slice(0, 5)) {
+      card.appendChild(historyRow({
+        title: `Week ${h.week} · ${days()[h.dayIndex]?.name || ''}`,
+        when: h.at ? fmtDate(new Date(h.at)) : '',
+        detail: setsText(h.sets)
+      }));
+    }
+    root.appendChild(card);
+  }
+}
+
+/** Choose, rename or drop an upper back or accessory exercise. */
+function freeTools(tools, week, it) {
+  const session = ensureSession(week, activeDay);
+  const holder = it.holder;
   if (it.kind === 'ub') {
     const pick = btn(`chip-btn${holder.name ? '' : ' on'}`, null, () => {
       const items = [{ value: '', label: 'None this session' }]
@@ -1431,20 +1730,17 @@ function renderFreePage(root, title, week, it) {
       holder.name = name; save(); render();
     })));
     tools.appendChild(btn('chip-btn danger', 'Remove', () => openConfirmSheet(
-      `Remove ${holder.name || 'this accessory'}?`,
-      'Its sets for this session go too.',
-      () => { session.accessories.splice(it.index, 1); save(); view = 'today'; render(); },
+      `Remove ${holder.name || 'this exercise'} from today?`,
+      'Its sets for this workout go too. Your program is not changed.',
+      () => { session.accessories.splice(it.index, 1); activeItem = null; save(); view = 'today'; render(); },
       'Remove'
     )));
   }
-  root.appendChild(tools);
+  if (view === 'today' && holder.name) tools.appendChild(btn('chip-btn', 'History', () => openDetails(it.key)));
+}
 
-  if (it.kind === 'ub' && !holder.name) {
-    root.appendChild(el('div', 'notice', 'Two or three upper back sessions a week. Pick today\'s exercise above, '
-      + 'and last time\'s numbers carry forward.'));
-    return;
-  }
-
+function freeSetList(week, it) {
+  const holder = it.holder;
   const label = holder.name || 'Accessory';
   const list = el('section', `sets-list c-${it.color}`);
   let nextClaimed = false;
@@ -1458,20 +1754,22 @@ function renderFreePage(root, title, week, it) {
       reps: { circle: s.done ? String(s.reps) : (r != null ? String(r) : '—'), text: r != null ? String(r) : '—' },
       weight: w != null ? loadText(w) : '—',
       sub: s.prevWeight != null || s.prevReps != null
-        ? `last ${s.prevReps ?? '—'} × ${s.prevWeight != null ? loadText(s.prevWeight) : '—'}` : 'No previous numbers',
+        ? `last ${s.prevReps ?? '—'} × ${s.prevWeight != null ? loadText(s.prevWeight) : '—'}`
+        : (holder.target ? `Aim for ${holder.target} reps` : 'No previous numbers'),
       state: st,
       onEdit: open,
       onTick: () => {
         primeAudio();
-        if (s.done) { s.done = false; save(); render(); return; }
         // Nothing to go on yet: ask rather than log an empty set.
         if (w == null || r == null) { open(); return; }
         completeFreeSet(holder, i, w, r, label);
       }
     }));
   });
-  root.appendChild(list);
+  return list;
+}
 
+function addFreeSetButton(holder) {
   const add = btn('add-pill', null, () => {
     const last = holder.sets[holder.sets.length - 1];
     holder.sets.push({
@@ -1483,21 +1781,7 @@ function renderFreePage(root, title, week, it) {
     render();
   });
   add.innerHTML = `Add set ${ICONS.plus}`;
-  root.appendChild(add);
-
-  const hist = namedHistory(holder.name, sessionKey(week, activeDay));
-  if (hist.length) {
-    root.appendChild(el('h2', 'section-title', 'History'));
-    const card = el('section', 'card hist');
-    for (const h of hist.slice(0, 5)) {
-      card.appendChild(historyRow({
-        title: `Week ${h.week} · ${days()[h.dayIndex]?.name || ''}`,
-        when: h.at ? fmtDate(new Date(h.at)) : '',
-        detail: setsText(h.sets)
-      }));
-    }
-    root.appendChild(card);
-  }
+  return add;
 }
 
 function accessoryNames() {
@@ -1545,6 +1829,7 @@ function completeFreeSet(holder, i, weight, reps, label) {
   if (!session.startedAt) session.startedAt = Date.now();
   startRest({ exerciseKind: 'accessory', setKind: 'normal', liftName: label, setNo: i + 1 });
   save();
+  advanceWorkout(currentWeek(), activeDay);
   render();
 }
 
@@ -2106,6 +2391,7 @@ function nextWorkout() {
 }
 
 function goToDay(week, dayIndex) {
+  if (dayIndex !== activeDay || week !== currentWeek()) activeItem = null;
   viewWeek = week;
   state.cycle.currentWeek = week;
   activeDay = dayIndex;
@@ -2128,10 +2414,9 @@ function sessionTime(s) {
 
 /** Every earlier week this lift was trained, newest first. */
 function liftHistory(liftId, beforeWeek = E.TOTAL_WEEKS + 1) {
-  const dIdx = dayIndexFor(liftId);
   const out = [];
   for (let w = beforeWeek - 1; w >= 1; w--) {
-    const s = state.sessions[sessionKey(w, dIdx)];
+    const s = state.sessions[sessionKey(w, liftDayIn(w, liftId))];
     const sets = (s?.lifts?.[liftId]?.sets || []).filter((x) => x.done && x.weight != null && x.reps != null);
     if (!sets.length) continue;
     const best = Math.max(...sets.map((x) => E.estimateOneRepMax(Number(x.weight), Number(x.reps))));
@@ -2260,20 +2545,20 @@ function renderHome(root) {
       }
       card.appendChild(row);
     }
-    card.appendChild(el('div', 'next-extra', '+ upper back and any accessories you add'));
+    const ex = dayExtras()[next.dayIndex];
+    const extraNames = ex ? [ex.upperBack, ...ex.accessories.map((x) => x.name)].filter(Boolean) : [];
+    card.appendChild(el('div', 'next-extra', extraNames.length ? `+ ${extraNames.join(', ')}` : '+ plan upper back and accessories under Settings → Program'));
     const go = btn('btn cta', null, () => {
       primeAudio();
       viewWeek = next.week;
       state.cycle.currentWeek = next.week;
       activeDay = next.dayIndex;
       save();
-      const items = dayItems(next.week, next.dayIndex);
-      const first = nextItem(items);
-      if (first) openItem(first.key); else goToDay(next.week, next.dayIndex);
+      activeItem = null;
+      goToDay(next.week, next.dayIndex);
     });
     go.innerHTML = `${ICONS.play}<span>${next.inProgress ? 'Continue workout' : 'Start workout'}</span>`;
     card.appendChild(go);
-    card.appendChild(btn('btn ghost block', 'See the whole session', () => goToDay(next.week, next.dayIndex)));
     root.appendChild(card);
   }
 
@@ -2858,39 +3143,6 @@ function settingsCard(title) {
 }
 
 /** Name plus a training-max button per lift. Used by setup and settings. */
-function liftEditor(card) {
-  const group = (label, slots) => {
-    card.appendChild(el('div', 'eyebrow', label));
-    for (const slot of slots) {
-      const lift = state.config.lifts[slot.id];
-      const row = el('div', 'lift-row');
-      const name = el('input', 'text-input');
-      name.value = lift.name;
-      name.setAttribute('aria-label', `${slot.slot} exercise name`);
-      name.onchange = () => { lift.name = name.value.trim() || slot.defaultName; save(); };
-      row.appendChild(name);
-      const tm = btn(`val tm${lift.startTm ? '' : ' planned'}`, lift.startTm ? fmtWeight(lift.startTm) : 'Set TM', () => {
-        openNumberSheet({
-          title: `${lift.name} · training max`,
-          note: 'Start low. The program corrects it within a couple of weeks.',
-          value: lift.startTm || (E.isMainLift(slot.id) ? 60 : 40),
-          step: Number(state.profile.rounding) || 2.5,
-          jumps: [-10, -5, 5, 10],
-          unit: state.profile.units,
-          clearLabel: lift.startTm ? 'Drop this lift' : null,
-          onSave: (v) => { lift.startTm = v > 0 ? v : null; invalidateTm(); save(); render(); },
-          onClear: () => { lift.startTm = null; invalidateTm(); save(); render(); }
-        });
-      });
-      tm.setAttribute('aria-label', `${lift.name} training max`);
-      row.appendChild(tm);
-      card.appendChild(row);
-    }
-  };
-  group('Main lifts', E.MAIN_SLOTS);
-  group('Auxiliaries · 5 points lower', E.AUX_SLOTS);
-}
-
 /* ---------- Cycle review ------------------------------------------------ */
 
 /*
@@ -3113,6 +3365,8 @@ function setFrequency(v) {
 
 function applyFrequency(v) {
   state.config.frequency = v;
+  // Day moves and extras were made for the old template's days.
+  state.config.dayOf = {};
   const n = days().length;
   const defaults = { 2: ['Mon', 'Thu'], 3: ['Mon', 'Wed', 'Fri'], 4: ['Mon', 'Tue', 'Thu', 'Fri'], 5: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], 6: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] };
   state.config.schedule = defaults[n] || Array(n).fill('');
@@ -3144,59 +3398,387 @@ function applyUnits(v) {
   render();
 }
 
-function renderSetup(root) {
-  const head = el('div', 'page-head setup');
-  head.appendChild(el('div', 'page-sub', 'Stronger By Science · Hypertrophy'));
-  head.appendChild(el('h1', null, 'Set up your cycle'));
-  root.appendChild(head);
+/* ---------- Program planner ------------------------------------------- */
 
-  const intro = el('div', 'notice info');
-  intro.innerHTML = '<b>Set a training max for each lift you will use.</b> '
-    + 'An estimate is fine: the program autoregulates it within a couple of weeks, and SBS advises '
-    + 'estimating low. A lift with no max is left out of the program.';
-  root.appendChild(intro);
+/*
+ * The plan for a normal week: which day each lift is on, its starting max,
+ * the upper back and accessory work for each day, and how that adds up per
+ * muscle group. Onboarding walks through it in steps; Settings shows it on
+ * one page. Accessories and upper back are copied into a workout when it is
+ * opened, so changing them only affects workouts not yet started.
+ */
+const MUSCLES = ['Chest', 'Back', 'Shoulders', 'Legs', 'Biceps', 'Triceps', 'Core', 'Calves'];
+const SLOT_MUSCLES = {
+  squat: ['Legs'], bench: ['Chest'], deadlift: ['Back', 'Legs'], ohp: ['Shoulders'],
+  squatAux1: ['Legs'], squatAux2: ['Legs'], benchAux1: ['Chest'], benchAux2: ['Chest'],
+  deadliftAux: ['Legs'], ohpAux: ['Shoulders']
+};
 
-  const basics = settingsCard('Basics');
-  basics.appendChild(formRow('Training days', pickerButton('Training days per week', frequencyItems(), state.config.frequency, setFrequency)));
-  basics.appendChild(formRow('Units', segmentedControl([{ label: 'kg', value: 'kg' }, { label: 'lb', value: 'lb' }], state.profile.units, setUnits)));
-  basics.appendChild(formRow('Rounding', stepper(state.profile.rounding, {
+/** A first guess from the name, so a new accessory rarely needs its muscles picked. */
+function guessMuscles(name) {
+  const n = String(name || '').toLowerCase();
+  const legWork = /\bleg\b|\blegs\b|\bhams?(trings?)?\b|nordic/.test(n);
+  const rules = [
+    [/curl|bicep|preacher/, 'Biceps', () => !legWork],
+    [/curl/, 'Legs', () => legWork],
+    [/push ?down|tricep|skull|overhead extension|kickback|\bdips?\b|close.grip/, 'Triceps'],
+    [/lateral|rear delt|face pull|\braises?\b|shoulder|upright|delt/, 'Shoulders', () => !/leg raise|calf/.test(n)],
+    [/\bfly|flye|pec|chest|crossover|push.?up/, 'Chest'],
+    [/row|pull.?up|chin|pull.?down|\blats?\b|shrug|pullover|face pull/, 'Back'],
+    [/\bleg\b|squat|lunge|split|\bhams?(trings?)?\b|glute|hip thrust|step.?up|adduct|abduct|quad|leg extension/, 'Legs', () => !/leg raise/.test(n)],
+    [/calf|calves/, 'Calves'],
+    [/crunch|plank|\babs?\b|core|leg raise|rollout|pallof|oblique|sit.?up/, 'Core']
+  ];
+  const out = [];
+  for (const [re, m, ok] of rules) if (re.test(n) && (!ok || ok()) && !out.includes(m)) out.push(m);
+  return out.slice(0, 2);
+}
+
+function liftMuscles(liftId) {
+  return state.config.muscles?.[liftId] || SLOT_MUSCLES[liftId] || [];
+}
+
+/** Each training day's extras, padded to the number of days. */
+function dayExtras() {
+  const n = days().length;
+  if (!Array.isArray(state.config.extras)) state.config.extras = [];
+  for (let i = 0; i < n; i++) {
+    const x = state.config.extras[i];
+    if (!x || typeof x !== 'object') state.config.extras[i] = { upperBack: '', accessories: [] };
+    else if (!Array.isArray(x.accessories)) x.accessories = [];
+  }
+  return state.config.extras;
+}
+
+/** Exercises and sets per muscle group in a normal week. */
+function muscleBalance() {
+  const tally = Object.fromEntries(MUSCLES.map((m) => [m, { exercises: 0, sets: 0 }]));
+  const add = (muscles, sets) => {
+    for (const m of muscles) {
+      if (!tally[m]) tally[m] = { exercises: 0, sets: 0 };
+      tally[m].exercises += 1;
+      tally[m].sets += sets;
+    }
+  };
+  const extras = dayExtras();
+  days().forEach((d, i) => {
+    for (const id of d.lifts) add(liftMuscles(id), setsFor(id));
+    const x = extras[i];
+    if (x?.upperBack) add(guessMuscles(x.upperBack).length ? guessMuscles(x.upperBack) : ['Back'], 3);
+    for (const a of x?.accessories || []) add(a.muscles?.length ? a.muscles : guessMuscles(a.name), Number(a.sets) || 3);
+  });
+  return tally;
+}
+
+function balanceCard() {
+  const card = settingsCard('Weekly balance');
+  const tally = muscleBalance();
+  const max = Math.max(1, ...Object.values(tally).map((t) => t.exercises));
+  const grid = el('div', 'balance');
+  for (const m of MUSCLES) {
+    const t = tally[m];
+    const row = el('div', `balance-row${t.exercises ? '' : ' none'}`);
+    row.innerHTML = `<span class="balance-name">${esc(m)}</span>`
+      + `<span class="balance-bar"><i style="width:${(t.exercises / max) * 100}%"></i></span>`
+      + `<b>${t.exercises}×</b><small>${t.sets} sets</small>`;
+    grid.appendChild(row);
+  }
+  card.appendChild(grid);
+  card.appendChild(el('div', 'card-note', 'Exercises and sets per week that hit each muscle group. '
+    + 'An exercise counts once for every muscle it lists.'));
+  return card;
+}
+
+/** Which day each lift is on, and its starting max. */
+function liftsByDayCard(title) {
+  const card = settingsCard(title);
+  const split = programSplit();
+  const dayItemsList = split.map((d, i) => ({ value: i, label: d.name, sub: d.lifts.filter(hasTm).map((id) => state.config.lifts[id]?.name || id).join(', ') || 'Nothing yet' }));
+  split.forEach((d, i) => {
+    card.appendChild(el('div', 'eyebrow', `${d.name}${state.config.schedule?.[i] ? ` · ${state.config.schedule[i]}` : ''}`));
+    for (const id of d.lifts) {
+      const slot = E.ALL_SLOTS.find((x) => x.id === id);
+      const lift = state.config.lifts[id];
+      const row = el('div', `plan-lift${lift.startTm ? '' : ' off'}`);
+      const name = btn('plan-lift-name', null, () => nameSheet(`${slot.slot}: exercise`, lift.name, (v) => { lift.name = v; save(); render(); }));
+      name.innerHTML = `<b>${esc(lift.name)}</b><span>${esc(slot.slot)} · ${esc(liftMuscles(id).join(', ') || 'no muscles')}</span>`;
+      row.appendChild(name);
+      const tm = btn(`val tm${lift.startTm ? '' : ' planned'}`, lift.startTm ? fmtWeight(lift.startTm) : 'Add TM', () => {
+        openNumberSheet({
+          title: `${lift.name} · starting max`,
+          note: 'Start low. The program corrects it within a couple of weeks. No max leaves the lift out.',
+          value: lift.startTm || (E.isMainLift(id) ? 60 : 40),
+          step: Number(state.profile.rounding) || 2.5,
+          jumps: [-10, -5, 5, 10],
+          unit: state.profile.units,
+          clearLabel: lift.startTm ? 'Leave this lift out' : null,
+          onSave: (v) => { lift.startTm = v > 0 ? v : null; invalidateTm(); save(); render(); },
+          onClear: () => { lift.startTm = null; invalidateTm(); save(); render(); }
+        });
+      });
+      tm.setAttribute('aria-label', `${lift.name} training max`);
+      row.appendChild(tm);
+      const more = btn('round-btn small', null, () => openPlanLiftSheet(id, dayItemsList));
+      more.innerHTML = ICONS.more;
+      more.setAttribute('aria-label', `${lift.name}: day and muscles`);
+      row.appendChild(more);
+      card.appendChild(row);
+    }
+  });
+  card.appendChild(btn('btn ghost block', 'Estimate a max from a set I have done', openEstimator));
+  return card;
+}
+
+function openPlanLiftSheet(liftId, dayList) {
+  const lift = state.config.lifts[liftId];
+  openSheet(lift.name, (panel) => {
+    panel.appendChild(el('div', 'eyebrow', 'Day'));
+    const days_ = el('div', 'chip-row wrap');
+    const cur = dayIndexFor(liftId);
+    for (const d of dayList) {
+      const b = btn(`chip-btn${d.value === cur ? ' on' : ''}`, d.label, () => {
+        state.config.dayOf = { ...(state.config.dayOf || {}), [liftId]: d.value };
+        invalidateTm(); save(); closeSheet(); render();
+      });
+      days_.appendChild(b);
+    }
+    panel.appendChild(days_);
+    panel.appendChild(el('div', 'eyebrow', 'Muscles it trains'));
+    panel.appendChild(musclePicker(liftMuscles(liftId), (list) => {
+      state.config.muscles = { ...(state.config.muscles || {}), [liftId]: list };
+      save(); render();
+    }));
+  });
+}
+
+function musclePicker(current, onChange) {
+  const sel = new Set(current);
+  const wrap = el('div', 'chip-row wrap');
+  for (const m of MUSCLES) {
+    const b = btn(`chip-btn${sel.has(m) ? ' on' : ''}`, m, () => {
+      if (sel.has(m)) sel.delete(m); else sel.add(m);
+      b.classList.toggle('on', sel.has(m));
+      b.setAttribute('aria-pressed', String(sel.has(m)));
+      onChange(MUSCLES.filter((x) => sel.has(x)));
+    });
+    b.setAttribute('aria-pressed', String(sel.has(m)));
+    wrap.appendChild(b);
+  }
+  return wrap;
+}
+
+/** Upper back and accessories for each day. */
+function extrasCard(title) {
+  const card = settingsCard(title);
+  const extras = dayExtras();
+  days().forEach((d, i) => {
+    const x = extras[i];
+    card.appendChild(el('div', 'eyebrow', d.name));
+    const ub = btn('plan-lift plan-btn', null, () => {
+      const items = [{ value: '', label: 'None' }].concat(E.UPPER_BACK_OPTIONS.map((n) => ({ value: n, label: n })));
+      pickerSheet(`${d.name}: upper back`, items, x.upperBack || '', (v) => { x.upperBack = v; save(); render(); });
+    });
+    ub.innerHTML = `<span class="plan-lift-name"><b>${esc(x.upperBack || 'No upper back')}</b><span>Upper back · 3 sets</span></span><span class="list-chev">${ICONS.next}</span>`;
+    card.appendChild(ub);
+    x.accessories.forEach((a, j) => {
+      const row = btn('plan-lift plan-btn', null, () => openPlanAccessorySheet(i, j));
+      row.innerHTML = `<span class="plan-lift-name"><b>${esc(a.name)}</b><span>${Number(a.sets) || 3} × ${esc(a.reps || '8–12')} · ${esc((a.muscles?.length ? a.muscles : guessMuscles(a.name)).join(', ') || 'no muscles')}</span></span><span class="list-chev">${ICONS.next}</span>`;
+      card.appendChild(row);
+    });
+    const add = btn('plan-add', `+ Add accessory to ${d.name}`, () => openPlanAccessorySheet(i, -1));
+    card.appendChild(add);
+  });
+  card.appendChild(el('div', 'card-note', 'Accessories are not part of the SBS progression: log them and beat last time. '
+    + 'Changes apply to workouts you have not started yet.'));
+  return card;
+}
+
+function openPlanAccessorySheet(dayIndex, index) {
+  const extras = dayExtras();
+  const list = extras[dayIndex].accessories;
+  const editing = index >= 0;
+  const a = editing ? { ...list[index] } : { name: '', sets: 3, reps: '10–15', muscles: [] };
+  let musclesTouched = editing && Array.isArray(a.muscles) && a.muscles.length > 0;
+  openSheet(editing ? a.name : `${days()[dayIndex].name}: add accessory`, (panel) => {
+    const input = el('input', 'text-input');
+    input.placeholder = 'Exercise name, e.g. Cable curls';
+    input.value = a.name;
+    input.autocapitalize = 'words';
+    panel.appendChild(input);
+    const used = accessoryNames().filter((n) => n !== a.name);
+    if (used.length && !editing) {
+      const chips = el('div', 'chip-row wrap');
+      for (const n of used.slice(0, 8)) chips.appendChild(btn('chip-btn', n, () => { input.value = n; input.oninput(); }));
+      panel.appendChild(chips);
+    }
+    const rowSets = formRow('Sets', stepper(Number(a.sets) || 3, { step: 1, min: 1, max: 8, onChange: (v) => { a.sets = v; } }));
+    panel.appendChild(rowSets);
+    const repsItems = ['5–8', '6–10', '8–12', '10–15', '12–20', '15–25', 'AMRAP'].map((r) => ({ value: r, label: `${r} reps` }));
+    const repsHolder = el('div');
+    const drawReps = () => {
+      repsHolder.innerHTML = '';
+      repsHolder.appendChild(formRow('Reps', pickerButton('Rep target', repsItems, a.reps, (v) => { a.reps = v; drawReps(); })));
+    };
+    drawReps();
+    panel.appendChild(repsHolder);
+    panel.appendChild(el('div', 'eyebrow', 'Muscles it trains'));
+    const mHolder = el('div');
+    const drawMuscles = () => {
+      mHolder.innerHTML = '';
+      mHolder.appendChild(musclePicker(a.muscles, (m) => { a.muscles = m; musclesTouched = true; }));
+    };
+    input.oninput = () => {
+      if (!musclesTouched) { a.muscles = guessMuscles(input.value); drawMuscles(); }
+    };
+    drawMuscles();
+    panel.appendChild(mHolder);
+    const go = btn('btn primary block', editing ? 'Save' : 'Add', () => {
+      const name = input.value.trim();
+      if (!name) { input.focus(); return; }
+      const item = { name, sets: Number(a.sets) || 3, reps: a.reps || '8–12', muscles: a.muscles?.length ? a.muscles : guessMuscles(name) };
+      if (editing) list[index] = item; else list.push(item);
+      save(); closeSheet(); render();
+    });
+    go.style.marginTop = '14px';
+    panel.appendChild(go);
+    if (editing) {
+      panel.appendChild(btn('btn ghost block danger', 'Remove from the plan', () => {
+        list.splice(index, 1); save(); closeSheet(); render();
+      }));
+    }
+    if (!editing) setTimeout(() => input.focus(), 250);
+  });
+}
+
+/** Training days per week and the weekday each one falls on. */
+function weekCard(title) {
+  const card = settingsCard(title);
+  card.appendChild(formRow('Training days', pickerButton('Training days per week', frequencyItems(), state.config.frequency, setFrequency)));
+  days().forEach((d, i) => {
+    card.appendChild(formRow(`${d.name} on`, pickerButton(`${d.name} on`, WEEKDAYS.map((x) => ({ value: x, label: x })),
+      state.config.schedule[i] || '', (v) => { state.config.schedule[i] = v; save(); render(); })));
+  });
+  card.appendChild(formRow('Units', segmentedControl([{ label: 'kg', value: 'kg' }, { label: 'lb', value: 'lb' }], state.profile.units, setUnits)));
+  card.appendChild(formRow('Rounding', stepper(state.profile.rounding, {
     step: state.profile.units === 'kg' ? 1.25 : 2.5, min: 0.5, max: 10,
     fmt: (v) => `${fmtNum(v)} ${state.profile.units}`,
     onChange: (v) => { state.profile.rounding = v; save(); }
   }), 'Smallest jump you can load'));
-  basics.appendChild(formRow('Sets per exercise', stepper(state.config.sets, {
+  card.appendChild(formRow('Sets per exercise', stepper(state.config.sets, {
     step: 1, min: 2, max: 8,
-    onChange: (v) => { state.config.sets = v; save(); }
+    onChange: (v) => { state.config.sets = v; save(); render(); }
   }), 'SBS default 4: three plus a last set'));
-  root.appendChild(basics);
+  return card;
+}
 
-  const ramp = settingsCard('Return-to-lifting ramp');
-  ramp.appendChild(switchRow('Use the ramp', 'Weeks 1–4 at 4 / 3 / 3 / 2 RIR', state.config.ramp.enabled, (v) => {
-    state.config.ramp.enabled = v; save(); render();
-  }));
-  ramp.appendChild(switchRow('Main lifts never to failure', 'Squat, bench, deadlift and OHP stay at 2 RIR',
-    Number(state.config.mainLiftFloorRir) > 0, (v) => { state.config.mainLiftFloorRir = v ? 2 : 0; save(); render(); }));
-  root.appendChild(ramp);
+let setupStep = 0;
+const SETUP_STEPS = ['Your week', 'Lifts and maxes', 'Accessories', 'Check and start'];
 
-  const lifts = settingsCard('Lifts and training maxes');
-  liftEditor(lifts);
-  lifts.appendChild(btn('btn ghost block', 'Estimate a max from a set I have done', openEstimator));
-  root.appendChild(lifts);
+function renderSetup(root) {
+  const head = el('div', 'page-head setup');
+  head.appendChild(el('div', 'page-sub', `Stronger By Science · Hypertrophy · step ${setupStep + 1} of ${SETUP_STEPS.length}`));
+  head.appendChild(el('h1', null, SETUP_STEPS[setupStep]));
+  root.appendChild(head);
+  const dots = el('div', 'steps');
+  SETUP_STEPS.forEach((t, i) => {
+    const d = btn(`step-dot${i === setupStep ? ' on' : i < setupStep ? ' done' : ''}`, null, () => { setupStep = i; render(); window.scrollTo(0, 0); });
+    d.setAttribute('aria-label', `Step ${i + 1}: ${t}`);
+    dots.appendChild(d);
+  });
+  root.appendChild(dots);
 
-  root.appendChild(btn('btn primary block big', 'Start week 1', () => {
-    if (!isConfigured()) {
-      alertSheet('Set at least one training max', 'Give any lift above a training max and it will appear in your program.');
-      return;
-    }
-    if (!state.cycle.startedOn) {
-      const t = new Date();
-      state.cycle.startedOn = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
-    }
-    save();
-    view = 'home';
-    render();
-    window.scrollTo(0, 0);
-  }));
+  if (setupStep === 0) {
+    root.appendChild(el('div', 'notice info', 'Pick how many days a week you train. Each day gets the program\'s lifts for that split; '
+      + 'you can move lifts between days in the next step.'));
+    root.appendChild(weekCard('Training week'));
+  } else if (setupStep === 1) {
+    const intro = el('div', 'notice info');
+    intro.innerHTML = '<b>Give each lift you will use a starting max.</b> An estimate is fine: the program autoregulates it '
+      + 'within a couple of weeks, and SBS advises estimating low. A lift with no max is left out. Tap ⋯ to move a lift to another day.';
+    root.appendChild(intro);
+    root.appendChild(liftsByDayCard('Lifts by day'));
+  } else if (setupStep === 2) {
+    root.appendChild(el('div', 'notice info', 'Add the rest of each workout: an upper back exercise and any isolation work. '
+      + 'Every workout then opens with all of it ready to log.'));
+    root.appendChild(extrasCard('Extras by day'));
+    root.appendChild(balanceCard());
+  } else {
+    root.appendChild(balanceCard());
+    root.appendChild(planSummaryCard());
+    const ramp = settingsCard('Return-to-lifting ramp');
+    ramp.appendChild(switchRow('Use the ramp', 'Weeks 1–4 at 4 / 3 / 3 / 2 RIR', state.config.ramp.enabled, (v) => {
+      state.config.ramp.enabled = v; save(); render();
+    }));
+    ramp.appendChild(switchRow('Main lifts never to failure', 'Squat, bench, deadlift and OHP stay at 2 RIR',
+      Number(state.config.mainLiftFloorRir) > 0, (v) => { state.config.mainLiftFloorRir = v ? 2 : 0; save(); render(); }));
+    root.appendChild(ramp);
+  }
+
+  const nav = el('div', 'setup-nav');
+  if (setupStep > 0) nav.appendChild(btn('btn ghost', 'Back', () => { setupStep--; render(); window.scrollTo(0, 0); }));
+  if (setupStep < SETUP_STEPS.length - 1) {
+    nav.appendChild(btn('btn primary', 'Next', () => {
+      if (setupStep === 1 && !isConfigured()) {
+        alertSheet('Set at least one training max', 'Give any lift a starting max and it will appear in your program.');
+        return;
+      }
+      setupStep++; render(); window.scrollTo(0, 0);
+    }));
+  } else {
+    nav.appendChild(btn('btn primary big', 'Start week 1', () => {
+      if (!isConfigured()) {
+        alertSheet('Set at least one training max', 'Give any lift a starting max and it will appear in your program.');
+        return;
+      }
+      if (!state.cycle.startedOn) state.cycle.startedOn = localDateStr();
+      save();
+      setupStep = 0;
+      view = 'home';
+      render();
+      window.scrollTo(0, 0);
+    }));
+  }
+  root.appendChild(nav);
+}
+
+/** Each day of the plan in one line, for a last look before starting. */
+function planSummaryCard() {
+  const card = settingsCard('Your week');
+  const extras = dayExtras();
+  days().forEach((d, i) => {
+    const x = extras[i];
+    const names = d.lifts.map((id) => state.config.lifts[id]?.name || id)
+      .concat(x.upperBack ? [x.upperBack] : [], x.accessories.map((a) => a.name));
+    const row = el('div', 'plan-sum');
+    row.innerHTML = `<b>${esc(d.name)}${state.config.schedule?.[i] ? ` · ${esc(state.config.schedule[i])}` : ''}</b><span>${esc(names.join(', ') || 'Rest')}</span>`;
+    card.appendChild(row);
+  });
+  return card;
+}
+
+/** Settings → Program: the whole plan on one page, with a word of caution. */
+function renderPlan(root) {
+  const bar = el('div', 'topbar');
+  const back = btn('round-btn', null, () => { view = 'settings'; render(); window.scrollTo(0, 0); });
+  back.innerHTML = ICONS.back;
+  back.setAttribute('aria-label', 'Back to settings');
+  bar.appendChild(back);
+  bar.appendChild(el('span', 'spacer'));
+  bar.appendChild(syncPillButton());
+  root.appendChild(bar);
+  const head = el('div', 'page-head');
+  head.appendChild(el('div', 'page-eyebrow', `Cycle ${cycleNo()} · week ${currentWeek()}`));
+  head.appendChild(el('h1', null, 'Your program'));
+  root.appendChild(head);
+  const warn = el('div', 'notice warn');
+  warn.innerHTML = '<b>Change this sparingly mid-cycle.</b> A new starting max re-works every week after it, '
+    + 'and moving lifts between days changes your schedule. Your logged sets are always kept. '
+    + 'Accessory changes only reach workouts you have not started. The cleanest time for big changes is between cycles.';
+  root.appendChild(warn);
+  root.appendChild(liftsByDayCard('Lifts by day'));
+  root.appendChild(extrasCard('Extras by day'));
+  root.appendChild(balanceCard());
+  root.appendChild(weekCard('Training week'));
 }
 
 /* ---------- Settings ---------------------------------------------------- */
@@ -3251,11 +3833,12 @@ function renderSettings(root) {
     + 'your training max flat rather than pushing it down.'));
   root.appendChild(ramp);
 
-  const lifts = settingsCard('Lifts and starting maxes');
-  lifts.appendChild(el('div', 'card-note', 'These are week 1 maxes. Later weeks are worked out from them and your logged last sets, '
-    + 'so changing one here re-flows every week after it.'));
-  liftEditor(lifts);
-  lifts.appendChild(btn('btn ghost block', 'Estimate a max from a set', openEstimator));
+  const lifts = settingsCard('Program');
+  const tally = muscleBalance();
+  const top = MUSCLES.filter((m) => tally[m].exercises).map((m) => `${tally[m].exercises}× ${m.toLowerCase()}`).slice(0, 4).join(', ');
+  const open = btn('list-row', null, () => { view = 'plan'; render(); window.scrollTo(0, 0); });
+  open.innerHTML = `<span class="grow"><b>Lifts, maxes and accessories</b><span>${esc(top || 'Plan each training day')}</span></span><span class="list-chev">${ICONS.next}</span>`;
+  lifts.appendChild(open);
   root.appendChild(lifts);
 
   const gear = settingsCard('Bar and plates');
@@ -3302,9 +3885,15 @@ function renderSettings(root) {
   root.appendChild(strap);
 
   const cues = settingsCard('Rest cues');
-  cues.appendChild(switchRow('Beep when rest is up', null, state.profile.audioCue, (v) => {
+  cues.appendChild(switchRow('Sound when rest is up', 'Plays while the app is open. iOS silences web pages in the background.', state.profile.audioCue, (v) => {
     state.profile.audioCue = v; if (v) primeAudio(); save(); render();
   }));
+  if (state.profile.audioCue) {
+    cues.appendChild(formRow('Sound', pickerButton('Rest sound', [
+      { value: 'bell', label: 'Ring bell', sub: 'Three strikes, like a round starting' },
+      { value: 'beep', label: 'Beep', sub: 'Two short tones' }
+    ], state.profile.restSound || 'bell', (v) => { state.profile.restSound = v; primeAudio(); save(); render(); playRestSound(); })));
+  }
   cues.appendChild(switchRow('Vibrate when rest is up', 'Android only. iOS gives web pages no vibration.',
     state.profile.vibrateCue, (v) => { state.profile.vibrateCue = v; save(); render(); }));
   cues.appendChild(switchRow('Keep screen awake while resting', null, state.profile.keepAwake, (v) => {

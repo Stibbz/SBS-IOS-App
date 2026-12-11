@@ -59,14 +59,26 @@ const ok = (cond, label) => {
   ok((await text('.next-title')) === 'Day 2 · Week 6', 'Home shows the next workout');
 
   await page.click('text=Start workout');
-  ok((await text('h1')) === 'Bench Press', 'Start opens the first exercise');
-  ok(await page.locator('.sbs-says').count() === 1, 'SBS says card before the first set');
-  for (const n of [1, 2, 3]) await page.click(`button[aria-label="Log set ${n}"]`);
-  await page.click('button[aria-label="Log last set"]');
+  ok((await text('.ex-card.open .ex-card-head b')) === 'Bench Press', 'Start opens the first exercise on the workout page');
+  ok(await page.locator('.ex-card').count() === 6, 'Workout lists lifts, upper back and planned accessories');
+  ok(await page.locator('.ex-card.open .set.is-warmup.is-next').count() === 1, 'Warm-up comes before set 1');
+  await page.click('.ex-card.open .link-btn:text("Skip warm-up")');
+  for (const n of [1, 2, 3]) await page.click(`.ex-card.open button[aria-label="Log set ${n}"]`);
+  await page.click('.ex-card.open button[aria-label="Set 1 done, tap to edit"]');
+  ok(await page.locator('.sheet.open').count() === 1, 'A logged set opens the editor instead of undoing');
+  await page.click('.sheet button[aria-label="Close"]');
+  await page.waitForTimeout(300);
+  await page.click('.ex-card.open button[aria-label="Log last set"]');
   ok(await page.locator('.sheet.open').count() === 1, 'Last set asks for reps');
   await page.click('.sheet .rep.target');
   await page.click('.sheet button.btn.big');
-  ok(await page.locator('.set.is-done').count() === 4, 'Four sets logged');
+  await page.waitForTimeout(100);
+  ok((await text('.ex-card.open .ex-card-head b')) === 'OHP', 'Finished exercise folds and the next one opens');
+  ok(await page.locator('.ex-card.is-done').count() === 1, 'Bench Press marked done');
+  await page.evaluate(() => { openDetails('lift:bench'); });
+  ok(await page.locator('.sbs-says').count() === 1 && await page.locator('.ex-nav').count() === 0, 'Details page has the plan and no day arrows');
+  await page.evaluate(() => { view = 'plan'; render(); });
+  ok(await page.locator('.balance-row').count() === 8, 'Program page shows the weekly muscle balance');
 
   await home();
   await page.locator('.link-btn', { hasText: /^All \d/ }).click();
