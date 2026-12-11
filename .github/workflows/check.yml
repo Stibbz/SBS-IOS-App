@@ -58,7 +58,7 @@ jobs:
             -d '{"docs":[{"id":"session:c2:1-0","body":{"synthetic":true},"updatedAt":1000}]}' \
             | grep -q '"applied":\[{"id":"session:c2:1-0"'
           # The app shell is served from the same origin
-          curl -fs localhost:8788/sw.js | grep -q "sbs-hypertrophy-v43"
+          curl -fs localhost:8788/sw.js | cmp -s - SBS-PWA/sw.js
           echo "Server smoke test passed."
 
       - name: Data-loss test (two devices, offline, stale copy, restore, backup)
