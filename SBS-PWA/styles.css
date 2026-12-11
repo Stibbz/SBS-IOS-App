@@ -1062,3 +1062,5 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .sync-pill.update i { background: var(--blue); }
 .barbell-btn { flex: 0 0 auto; display: grid; align-items: center; min-height: 44px; }
 .barbell-btn:active .barbell { opacity: 1; }
+.rep-shift { display: flex; justify-content: space-between; margin-top: 8px; }
+.rep-shift .chip-btn { min-height: 34px; font-size: 0.82rem; background: transparent; color: var(--ink-dim); }
