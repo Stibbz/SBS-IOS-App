@@ -260,6 +260,33 @@ const rest = {
 
 let ticker = null;
 
+// The rest survives the page being reloaded or iOS closing the app in the
+// background: wall-clock start, context and any manual target are kept.
+const REST_KEY = 'sbs.rest';
+function keepRest() {
+  try {
+    if (rest.active) {
+      localStorage.setItem(REST_KEY, JSON.stringify({
+        startedAt: rest.startedAt, context: rest.context, manualTarget: rest.manualTarget, announced: rest.announced
+      }));
+    } else {
+      localStorage.removeItem(REST_KEY);
+    }
+  } catch { /* private mode */ }
+}
+
+function restoreRest() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(REST_KEY)); } catch { /* ignore */ }
+  // Older than 15 minutes: that rest is long over.
+  if (!saved || !(Date.now() - saved.startedAt < 15 * 60 * 1000)) { keepRest(); return; }
+  Object.assign(rest, { active: true, startedAt: saved.startedAt, context: saved.context,
+    manualTarget: saved.manualTarget || null, announced: !!saved.announced, hrPeak: null });
+  requestWakeLock();
+  renderRestBar();
+  if (!ticker) ticker = setInterval(tickRest, 250);
+}
+
 function startRest(context, hrPeak) {
   rest.active = true;
   rest.startedAt = Date.now();
@@ -269,6 +296,7 @@ function startRest(context, hrPeak) {
   rest.manualTarget = null;
   hr.peakThisSet = null;
   requestWakeLock();
+  keepRest();
   renderRestBar();
   if (!ticker) ticker = setInterval(tickRest, 250);
 }
@@ -278,6 +306,7 @@ function stopRest() {
   rest.context = null;
   clearInterval(ticker);
   ticker = null;
+  keepRest();
   renderRestBar();
   releaseWakeLock();
 }
@@ -309,8 +338,11 @@ function tickRest() {
   renderRestBar(verdict);
   if (verdict.ready && !rest.announced) {
     rest.announced = true;
+    keepRest();
     cueReady();
   }
+  // Nobody needs a timer five minutes after it said go.
+  if (verdict.ready && restElapsed() > verdict.targetSec + 300) stopRest();
 }
 
 /* ---- cues ---------------------------------------------------------------- */
@@ -3275,7 +3307,9 @@ function renderRestBar(verdict) {
   const remaining = Math.max(0, v.targetSec - elapsed);
 
   const clock = $('#rest-clock');
-  clock.textContent = v.ready ? 'Go' : H.formatSec(Math.ceil(remaining));
+  const over = elapsed - v.targetSec;
+  // Past the target the clock counts up, so you can see how long you've sat.
+  clock.textContent = v.ready ? (over >= 5 ? `+${H.formatSec(Math.floor(over))}` : 'Go') : H.formatSec(Math.ceil(remaining));
   bar.classList.toggle('ready', !!v.ready);
 
   $('#rest-label').textContent = rest.context
@@ -3296,11 +3330,13 @@ function wireRestBar() {
   $('#rest-minus').onclick = () => {
     rest.manualTarget = Math.max(15, (rest.manualTarget || restVerdict().targetSec) - 15);
     rest.announced = false;
+    keepRest();
     renderRestBar();
   };
   $('#rest-plus').onclick = () => {
     rest.manualTarget = (rest.manualTarget || restVerdict().targetSec) + 15;
     rest.announced = false;
+    keepRest();
     renderRestBar();
   };
   $('#rest-skip').onclick = () => stopRest();
@@ -3707,6 +3743,7 @@ async function boot() {
   }
 
   render();
+  restoreRest();
 
   // Rest timing is wall-clock based, so returning to the tab recovers cleanly.
   document.addEventListener('visibilitychange', () => {
