@@ -732,7 +732,7 @@ function renderToday(root) {
   const session = ensureSession(week, activeDay);
 
   header(root, {
-    eyebrow: `${state.config.schedule[activeDay] ? `${state.config.schedule[activeDay]} · ` : ''}${weekLabel(week)}${rampNote(week)}`,
+    eyebrow: `${dayDateLabel(week, activeDay)} · ${weekLabel(week)}${rampNote(week)}`,
     title: day.name,
     weekPicker: true
   });
@@ -1700,7 +1700,7 @@ function renderProgram(root) {
 
   days().forEach((day, i) => {
     const head = el('div', 'section-row');
-    head.appendChild(el('h2', 'section-title', `${day.name}${state.config.schedule[i] ? ` · ${state.config.schedule[i]}` : ''}`));
+    head.appendChild(el('h2', 'section-title', `${day.name} · ${dayDateLabel(week, i)}`));
     if (isDayComplete(week, i)) head.appendChild(el('span', 'tag done', 'DONE'));
     root.appendChild(head);
 
@@ -1908,6 +1908,12 @@ function plannedDate(week, dayIndex) {
   const d = new Date(start);
   d.setDate(d.getDate() + (week - 1) * 7 + offset);
   return d;
+}
+
+/** "Sat 12 Dec" for a training day, from the plan; the weekday alone if undated. */
+function dayDateLabel(week, dayIndex) {
+  const d = plannedDate(week, dayIndex);
+  return d ? fmtDate(d) : (state.config.schedule[dayIndex] || '');
 }
 
 function fmtDate(d, opts = { weekday: 'short', day: 'numeric', month: 'short' }) {
@@ -2865,7 +2871,7 @@ function renderSettings(root) {
     step: 1,
     fmt: (v) => new Date(v * DAY_MS).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }),
     onChange: (v) => { state.cycle.startedOn = new Date(v * DAY_MS).toISOString().slice(0, 10); save(); }
-  }), 'Home plans each workout from this date and your training days.'));
+  }), 'Day 1 of week 1. The other days keep the spacing of the weekdays below.'));
   cycle.appendChild(formRow('Training days', pickerButton('Training days per week', frequencyItems(), state.config.frequency, setFrequency)));
   days().forEach((d, i) => {
     cycle.appendChild(formRow(`${d.name} on`, pickerButton(`${d.name} on`, WEEKDAYS.map((x) => ({ value: x, label: x })),
