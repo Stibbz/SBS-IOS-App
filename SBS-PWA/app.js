@@ -624,7 +624,7 @@ const ICONS = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>',
   next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>',
-  more: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+  grip: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>'
 };
 
@@ -3434,8 +3434,9 @@ function guessMuscles(name) {
   return out.slice(0, 2);
 }
 
+/** A lift slot's muscles are fixed: every listed alternative trains the same groups. */
 function liftMuscles(liftId) {
-  return state.config.muscles?.[liftId] || SLOT_MUSCLES[liftId] || [];
+  return SLOT_MUSCLES[liftId] || [];
 }
 
 /** Each training day's extras, padded to the number of days. */
@@ -3465,7 +3466,7 @@ function muscleBalance() {
     for (const id of d.lifts) add(liftMuscles(id), setsFor(id));
     const x = extras[i];
     if (x?.upperBack) add(guessMuscles(x.upperBack).length ? guessMuscles(x.upperBack) : ['Back'], 3);
-    for (const a of x?.accessories || []) add(a.muscles?.length ? a.muscles : guessMuscles(a.name), Number(a.sets) || 3);
+    for (const a of x?.accessories || []) add(accessoryMuscles(a), Number(a.sets) || 3);
   });
   return tally;
 }
@@ -3489,19 +3490,27 @@ function balanceCard() {
   return card;
 }
 
-/** Which day each lift is on, and its starting max. */
+/** Which day each lift is on, and its starting max. Hold a row and drag it to move it. */
 function liftsByDayCard(title) {
   const card = settingsCard(title);
+  card.appendChild(el('div', 'card-note', 'Tap a name to swap in an alternative. Hold a lift and drag it to move it to another day.'));
   const split = programSplit();
-  const dayItemsList = split.map((d, i) => ({ value: i, label: d.name, sub: d.lifts.filter(hasTm).map((id) => state.config.lifts[id]?.name || id).join(', ') || 'Nothing yet' }));
   split.forEach((d, i) => {
-    card.appendChild(el('div', 'eyebrow', `${d.name}${state.config.schedule?.[i] ? ` · ${state.config.schedule[i]}` : ''}`));
+    const group = el('div', 'plan-day');
+    group.dataset.day = String(i);
+    group.appendChild(el('div', 'eyebrow', `${d.name}${state.config.schedule?.[i] ? ` · ${state.config.schedule[i]}` : ''}`));
     for (const id of d.lifts) {
       const slot = E.ALL_SLOTS.find((x) => x.id === id);
       const lift = state.config.lifts[id];
       const row = el('div', `plan-lift${lift.startTm ? '' : ' off'}`);
-      const name = btn('plan-lift-name', null, () => nameSheet(`${slot.slot}: exercise`, lift.name, (v) => { lift.name = v; save(); render(); }));
-      name.innerHTML = `<b>${esc(lift.name)}</b><span>${esc(slot.slot)} · ${esc(liftMuscles(id).join(', ') || 'no muscles')}</span>`;
+      row.dataset.drag = `lift:${id}`;
+      const grip = el('span', 'grip');
+      grip.innerHTML = ICONS.grip;
+      grip.setAttribute('aria-hidden', 'true');
+      row.appendChild(grip);
+      const name = btn('plan-lift-name', null, () => openAlternativesSheet(id));
+      name.innerHTML = `<b>${esc(lift.name)}</b><span>${esc(slot.slot)} · ${esc(liftMuscles(id).join(', '))}</span>`;
+      name.setAttribute('aria-label', `${lift.name}, ${slot.slot}. Choose an alternative`);
       row.appendChild(name);
       const tm = btn(`val tm${lift.startTm ? '' : ' planned'}`, lift.startTm ? fmtWeight(lift.startTm) : 'Add TM', () => {
         openNumberSheet({
@@ -3518,79 +3527,214 @@ function liftsByDayCard(title) {
       });
       tm.setAttribute('aria-label', `${lift.name} training max`);
       row.appendChild(tm);
-      const more = btn('round-btn small', null, () => openPlanLiftSheet(id, dayItemsList));
-      more.innerHTML = ICONS.more;
-      more.setAttribute('aria-label', `${lift.name}: day and muscles`);
-      row.appendChild(more);
-      card.appendChild(row);
+      group.appendChild(row);
     }
+    if (!d.lifts.length) group.appendChild(el('div', 'plan-empty', 'Drop a lift here'));
+    card.appendChild(group);
+  });
+  enableDrag(card, (dragKey, toDay) => {
+    const liftId = dragKey.slice('lift:'.length);
+    if (dayIndexFor(liftId) === toDay) return;
+    state.config.dayOf = { ...(state.config.dayOf || {}), [liftId]: toDay };
+    invalidateTm();
+    save();
+    render();
+    toast(`${state.config.lifts[liftId].name} moved to ${programSplit()[toDay].name}`);
   });
   card.appendChild(btn('btn ghost block', 'Estimate a max from a set I have done', openEstimator));
   return card;
 }
 
-function openPlanLiftSheet(liftId, dayList) {
-  const lift = state.config.lifts[liftId];
-  openSheet(lift.name, (panel) => {
-    panel.appendChild(el('div', 'eyebrow', 'Day'));
-    const days_ = el('div', 'chip-row wrap');
-    const cur = dayIndexFor(liftId);
-    for (const d of dayList) {
-      const b = btn(`chip-btn${d.value === cur ? ' on' : ''}`, d.label, () => {
-        state.config.dayOf = { ...(state.config.dayOf || {}), [liftId]: d.value };
-        invalidateTm(); save(); closeSheet(); render();
-      });
-      days_.appendChild(b);
+/**
+ * Hold-and-drag between the day groups (.plan-day) of a card. A short hold
+ * (350 ms) without moving picks the row up, so ordinary scrolling still
+ * works; touchmove is then cancelled so the page stays put while dragging.
+ */
+function enableDrag(container, onDrop) {
+  let timer = null, dragging = null, ghost = null, startX = 0, startY = 0, target = null;
+  let lastX = 0, lastY = 0, scroller = null;
+  // Near the top or bottom edge the page scrolls by itself, so a far day is reachable.
+  const autoScroll = () => {
+    if (!dragging) { scroller = null; return; }
+    const edge = 90;
+    const h = window.innerHeight;
+    const bottom = h - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--nav-h')) || 64);
+    let dy = 0;
+    if (lastY < edge) dy = -Math.ceil((edge - lastY) / 6);
+    else if (lastY > bottom - edge) dy = Math.ceil((lastY - (bottom - edge)) / 6);
+    if (dy) { window.scrollBy(0, dy); move(lastX, lastY); }
+    scroller = requestAnimationFrame(autoScroll);
+  };
+  const point = (ev) => (ev.touches ? ev.touches[0] : ev);
+  const groupAt = (x, y) => document.elementFromPoint(x, y)?.closest('.plan-day');
+  const cleanup = () => {
+    clearTimeout(timer);
+    timer = null;
+    ghost?.remove();
+    ghost = null;
+    dragging?.classList.remove('lifting');
+    dragging = null;
+    target?.classList.remove('drop');
+    target = null;
+    document.body.classList.remove('dragging');
+  };
+  const begin = (row, x, y) => {
+    dragging = row;
+    row.classList.add('lifting');
+    document.body.classList.add('dragging');
+    const r = row.getBoundingClientRect();
+    ghost = row.cloneNode(true);
+    ghost.className = 'plan-ghost';
+    ghost.style.width = `${r.width}px`;
+    ghost.style.left = `${r.left}px`;
+    ghost.style.top = `${r.top}px`;
+    ghost.dataset.dx = String(x - r.left);
+    ghost.dataset.dy = String(y - r.top);
+    document.body.appendChild(ghost);
+    if (navigator.vibrate) { try { navigator.vibrate(15); } catch { /* unsupported */ } }
+    lastX = x; lastY = y;
+    if (!scroller) scroller = requestAnimationFrame(autoScroll);
+  };
+  const move = (x, y) => {
+    lastX = x; lastY = y;
+    if (!ghost) return;
+    ghost.style.left = `${x - Number(ghost.dataset.dx)}px`;
+    ghost.style.top = `${y - Number(ghost.dataset.dy)}px`;
+    const g = groupAt(x, y);
+    if (g !== target) {
+      target?.classList.remove('drop');
+      target = g && container.contains(g) ? g : null;
+      target?.classList.add('drop');
     }
-    panel.appendChild(days_);
-    panel.appendChild(el('div', 'eyebrow', 'Muscles it trains'));
-    panel.appendChild(musclePicker(liftMuscles(liftId), (list) => {
-      state.config.muscles = { ...(state.config.muscles || {}), [liftId]: list };
-      save(); render();
-    }));
-  });
+  };
+  const down = (ev) => {
+    const row = ev.target.closest('[data-drag]');
+    if (!row || !container.contains(row)) return;
+    if (ev.type === 'pointerdown' && ev.pointerType !== 'mouse') return;   // touch handled below
+    const p = point(ev);
+    startX = p.clientX; startY = p.clientY;
+    timer = setTimeout(() => begin(row, startX, startY), 350);
+  };
+  const moved = (ev) => {
+    const p = point(ev);
+    if (!dragging) {
+      if (timer && Math.hypot(p.clientX - startX, p.clientY - startY) > 8) { clearTimeout(timer); timer = null; }
+      return;
+    }
+    ev.preventDefault();
+    move(p.clientX, p.clientY);
+  };
+  const up = (ev) => {
+    if (dragging) {
+      ev.preventDefault();
+      const key = dragging.dataset.drag;
+      const day = target ? Number(target.dataset.day) : null;
+      // The tap that ends a drag must not also open the row.
+      const swallow = (e) => { e.stopPropagation(); e.preventDefault(); };
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 60);
+      cleanup();
+      if (day != null) onDrop(key, day);
+      return;
+    }
+    cleanup();
+  };
+  container.addEventListener('touchstart', down, { passive: true });
+  container.addEventListener('touchmove', moved, { passive: false });
+  container.addEventListener('touchend', up);
+  container.addEventListener('touchcancel', cleanup);
+  container.addEventListener('pointerdown', down);
+  window.addEventListener('pointermove', (ev) => { if (ev.pointerType === 'mouse') moved(ev); });
+  window.addEventListener('pointerup', (ev) => { if (ev.pointerType === 'mouse') up(ev); });
+  container.addEventListener('contextmenu', (ev) => { if (ev.target.closest('[data-drag]')) ev.preventDefault(); });
 }
 
-function musclePicker(current, onChange) {
-  const sel = new Set(current);
-  const wrap = el('div', 'chip-row wrap');
-  for (const m of MUSCLES) {
-    const b = btn(`chip-btn${sel.has(m) ? ' on' : ''}`, m, () => {
-      if (sel.has(m)) sel.delete(m); else sel.add(m);
-      b.classList.toggle('on', sel.has(m));
-      b.setAttribute('aria-pressed', String(sel.has(m)));
-      onChange(MUSCLES.filter((x) => sel.has(x)));
-    });
-    b.setAttribute('aria-pressed', String(sel.has(m)));
-    wrap.appendChild(b);
-  }
-  return wrap;
+/** Swap a lift for one of the program's listed alternatives for that slot. */
+function openAlternativesSheet(liftId) {
+  const slot = E.ALL_SLOTS.find((x) => x.id === liftId);
+  const lift = state.config.lifts[liftId];
+  const options = (E.ALTERNATIVES?.[liftId] || []).slice();
+  if (!options.includes(slot.defaultName)) options.unshift(slot.defaultName);
+  if (!options.includes(lift.name)) options.unshift(lift.name);
+  const items = options.map((n) => ({ value: n, label: n, sub: n === slot.defaultName ? 'Program default' : null }));
+  pickerSheet(`${slot.slot}`, items, lift.name, (name) => {
+    if (name === lift.name) return;
+    const hadData = cycleSessions().some((c) => c.session.lifts?.[liftId]?.sets?.some((x) => x.done));
+    const apply = () => { lift.name = name; save(); render(); };
+    if (hadData) {
+      openConfirmSheet(`Switch to ${name}?`,
+        `Your logged ${lift.name} sets stay in this slot's history, and the training max carries on from them. `
+        + 'If the new exercise is much stronger or weaker, set a new starting max too.', apply, 'Switch');
+    } else apply();
+  }, `Exercises that fill the ${slot.slot.toLowerCase()} slot. The muscles it trains come with the slot.`);
 }
 
-/** Upper back and accessories for each day. */
+function toast(text) {
+  document.querySelector('.toast')?.remove();
+  const t = el('div', 'toast', text);
+  t.setAttribute('role', 'status');
+  document.body.appendChild(t);
+  setTimeout(() => t.classList.add('out'), 1800);
+  setTimeout(() => t.remove(), 2300);
+}
+
+/** Upper back and accessories for each day. Hold an accessory and drag it to move it. */
 function extrasCard(title) {
   const card = settingsCard(title);
   const extras = dayExtras();
+  const ubDays = extras.slice(0, days().length).filter((x) => x.upperBack).length;
+  card.appendChild(el('div', `card-note${ubDays < 2 ? ' warn-text' : ''}`, ubDays < 2
+    ? `SBS pairs the main lifts with upper back work: a row or pull-up on 2 or 3 days a week. You have ${ubDays === 0 ? 'none' : 'one day'} so far.`
+    : `Upper back on ${ubDays} days a week, as SBS suggests (2 or 3).`));
   days().forEach((d, i) => {
     const x = extras[i];
-    card.appendChild(el('div', 'eyebrow', d.name));
+    const group = el('div', 'plan-day');
+    group.dataset.day = String(i);
+    group.appendChild(el('div', 'eyebrow', d.name));
     const ub = btn('plan-lift plan-btn', null, () => {
       const items = [{ value: '', label: 'None' }].concat(E.UPPER_BACK_OPTIONS.map((n) => ({ value: n, label: n })));
       pickerSheet(`${d.name}: upper back`, items, x.upperBack || '', (v) => { x.upperBack = v; save(); render(); });
     });
-    ub.innerHTML = `<span class="plan-lift-name"><b>${esc(x.upperBack || 'No upper back')}</b><span>Upper back · 3 sets</span></span><span class="list-chev">${ICONS.next}</span>`;
-    card.appendChild(ub);
+    ub.innerHTML = x.upperBack
+      ? `<span class="plan-lift-name"><b>${esc(x.upperBack)}</b><span>Upper back · 3 sets · tap to change</span></span><span class="list-chev">${ICONS.next}</span>`
+      : `<span class="plan-lift-name"><b class="muted">+ Choose an upper back exercise</b><span>Optional · a row or pull-up for this day</span></span><span class="list-chev">${ICONS.next}</span>`;
+    group.appendChild(ub);
     x.accessories.forEach((a, j) => {
-      const row = btn('plan-lift plan-btn', null, () => openPlanAccessorySheet(i, j));
-      row.innerHTML = `<span class="plan-lift-name"><b>${esc(a.name)}</b><span>${Number(a.sets) || 3} × ${esc(a.reps || '8–12')} · ${esc((a.muscles?.length ? a.muscles : guessMuscles(a.name)).join(', ') || 'no muscles')}</span></span><span class="list-chev">${ICONS.next}</span>`;
-      card.appendChild(row);
+      const row = el('div', 'plan-lift');
+      row.dataset.drag = `acc:${i}:${j}`;
+      const grip = el('span', 'grip');
+      grip.innerHTML = ICONS.grip;
+      grip.setAttribute('aria-hidden', 'true');
+      row.appendChild(grip);
+      const name = btn('plan-lift-name', null, () => openPlanAccessorySheet(i, j));
+      name.innerHTML = `<b>${esc(a.name)}</b><span>${Number(a.sets) || 3} × ${esc(a.reps || '8–12')} · ${esc(accessoryMuscles(a).join(', ') || 'muscle not known')}</span>`;
+      row.appendChild(name);
+      const chev = el('span', 'list-chev');
+      chev.innerHTML = ICONS.next;
+      row.appendChild(chev);
+      group.appendChild(row);
     });
-    const add = btn('plan-add', `+ Add accessory to ${d.name}`, () => openPlanAccessorySheet(i, -1));
-    card.appendChild(add);
+    group.appendChild(btn('plan-add', `+ Add accessory to ${d.name}`, () => openPlanAccessorySheet(i, -1)));
+    card.appendChild(group);
+  });
+  enableDrag(card, (dragKey, toDay) => {
+    const [, from, j] = dragKey.split(':').map(Number);
+    if (from === toDay) return;
+    const [moved] = extras[from].accessories.splice(j, 1);
+    extras[toDay].accessories.push(moved);
+    save();
+    render();
+    toast(`${moved.name} moved to ${days()[toDay].name}`);
   });
   card.appendChild(el('div', 'card-note', 'Accessories are not part of the SBS progression: log them and beat last time. '
     + 'Changes apply to workouts you have not started yet.'));
   return card;
+}
+
+/** Muscles come from the exercise itself: known names, else the one group chosen for a custom exercise. */
+function accessoryMuscles(a) {
+  const known = guessMuscles(a.name);
+  return known.length ? known : (a.muscles || []).slice(0, 1);
 }
 
 function openPlanAccessorySheet(dayIndex, index) {
@@ -3598,7 +3742,6 @@ function openPlanAccessorySheet(dayIndex, index) {
   const list = extras[dayIndex].accessories;
   const editing = index >= 0;
   const a = editing ? { ...list[index] } : { name: '', sets: 3, reps: '10–15', muscles: [] };
-  let musclesTouched = editing && Array.isArray(a.muscles) && a.muscles.length > 0;
   openSheet(editing ? a.name : `${days()[dayIndex].name}: add accessory`, (panel) => {
     const input = el('input', 'text-input');
     input.placeholder = 'Exercise name, e.g. Cable curls';
@@ -3611,8 +3754,7 @@ function openPlanAccessorySheet(dayIndex, index) {
       for (const n of used.slice(0, 8)) chips.appendChild(btn('chip-btn', n, () => { input.value = n; input.oninput(); }));
       panel.appendChild(chips);
     }
-    const rowSets = formRow('Sets', stepper(Number(a.sets) || 3, { step: 1, min: 1, max: 8, onChange: (v) => { a.sets = v; } }));
-    panel.appendChild(rowSets);
+    panel.appendChild(formRow('Sets', stepper(Number(a.sets) || 3, { step: 1, min: 1, max: 8, onChange: (v) => { a.sets = v; } })));
     const repsItems = ['5–8', '6–10', '8–12', '10–15', '12–20', '15–25', 'AMRAP'].map((r) => ({ value: r, label: `${r} reps` }));
     const repsHolder = el('div');
     const drawReps = () => {
@@ -3621,21 +3763,34 @@ function openPlanAccessorySheet(dayIndex, index) {
     };
     drawReps();
     panel.appendChild(repsHolder);
-    panel.appendChild(el('div', 'eyebrow', 'Muscles it trains'));
+    // A known exercise brings its muscles. Only an unknown one asks for its main muscle group.
     const mHolder = el('div');
     const drawMuscles = () => {
       mHolder.innerHTML = '';
-      mHolder.appendChild(musclePicker(a.muscles, (m) => { a.muscles = m; musclesTouched = true; }));
+      const known = guessMuscles(input.value);
+      if (!input.value.trim()) return;
+      if (known.length) {
+        mHolder.appendChild(el('div', 'card-note', `Trains ${known.join(' and ').toLowerCase()}.`));
+        return;
+      }
+      mHolder.appendChild(el('div', 'eyebrow', 'Main muscle group'));
+      const row = el('div', 'chip-row wrap');
+      for (const m of MUSCLES) {
+        const b = btn(`chip-btn${a.muscles?.[0] === m ? ' on' : ''}`, m, () => { a.muscles = [m]; drawMuscles(); });
+        b.setAttribute('aria-pressed', String(a.muscles?.[0] === m));
+        row.appendChild(b);
+      }
+      mHolder.appendChild(row);
     };
-    input.oninput = () => {
-      if (!musclesTouched) { a.muscles = guessMuscles(input.value); drawMuscles(); }
-    };
+    input.oninput = drawMuscles;
     drawMuscles();
     panel.appendChild(mHolder);
     const go = btn('btn primary block', editing ? 'Save' : 'Add', () => {
       const name = input.value.trim();
       if (!name) { input.focus(); return; }
-      const item = { name, sets: Number(a.sets) || 3, reps: a.reps || '8–12', muscles: a.muscles?.length ? a.muscles : guessMuscles(name) };
+      const known = guessMuscles(name);
+      if (!known.length && !a.muscles?.length) { alertSheet('Which muscle does it train?', 'Pick its main muscle group so the weekly balance can count it.'); return; }
+      const item = { name, sets: Number(a.sets) || 3, reps: a.reps || '8–12', muscles: known.length ? known : a.muscles.slice(0, 1) };
       if (editing) list[index] = item; else list.push(item);
       save(); closeSheet(); render();
     });
@@ -3694,7 +3849,7 @@ function renderSetup(root) {
   } else if (setupStep === 1) {
     const intro = el('div', 'notice info');
     intro.innerHTML = '<b>Give each lift you will use a starting max.</b> An estimate is fine: the program autoregulates it '
-      + 'within a couple of weeks, and SBS advises estimating low. A lift with no max is left out. Tap ⋯ to move a lift to another day.';
+      + 'within a couple of weeks, and SBS advises estimating low. A lift with no max is left out. Hold a lift and drag it to another day; tap its name for alternatives.';
     root.appendChild(intro);
     root.appendChild(liftsByDayCard('Lifts by day'));
   } else if (setupStep === 2) {
