@@ -11,7 +11,8 @@
 // Bump on every shell change. v3 purged stale API responses; v4 sign-in handling;
 // v5 the redesign; v6 the bundled font; v8 people; v11 the "Update" prompt;
 // v43 per-implement loading (dumbbell and stack graphics).
-const CACHE = 'sbs-hypertrophy-v43';
+// v44 implement drawings in avatars; accessories draw their loading.
+const CACHE = 'sbs-hypertrophy-v44';
 const SHELL = [
   './',
   './index.html',

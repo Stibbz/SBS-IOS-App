@@ -830,11 +830,13 @@ function incrementFor(implement, increments, fallback) {
    every lift carries its own implement once set, and the user can change it.
    First match wins, so the more specific lists come first. */
 const IMPLEMENT_HINTS = [
+  // A Smith machine is a bar on rails loaded with plates, not a pin stack.
+  ['barbell', ['smith']],
   ['bodyweight', ['pull-up', 'pullup', 'chin-up', 'chinup', 'dip', 'push-up', 'pushup',
     'glute-ham', 'back raise', 'hanging leg raise', 'sit-up', 'plank']],
   ['dumbbell', ['dumbbell', 'db ', 'hammer curl', 'lateral raise', 'side delt raise']],
   ['machine', ['machine', 'leg press', 'hack squat', 'smith', 'extension', 'leg curl',
-    'hamstrings curl', 'hamstring curl', 'seated calf', 'calf raise machine', 'pec deck']],
+    'hamstrings curl', 'hamstring curl', 'seated calf', 'calf raise', 'pec deck']],
   ['cable', ['cable', 'pushdown', 'pull-down', 'pulldown', 'face pull', 'crossover', 'rope ']],
   ['barbell', ['barbell', 'bench press', 'squat', 'deadlift', 'press', 'row', 'shrug',
     'curl', 'skullcrusher', 'hip thrust', 'glute bridge', 'good morning', 'pull', 'raise']]
@@ -1085,6 +1087,7 @@ function selfTest() {
     ['Seated cable row', 'cable'], ['Triceps pushdowns', 'cable'], ['Reverse grip pull-down', 'cable'],
     ['Leg press', 'machine'], ['Machine hack squat', 'machine'], ['Knee extensions', 'machine'],
     ['Seated hamstrings curl', 'machine'], ['Seated calf raises', 'machine'],
+    ['Smith machine squat', 'barbell'], ['Calf raises', 'machine'],
     ['Barbell rows', 'barbell'], ['T-bar row', 'barbell'], ['Trap bar shrugs', 'barbell'],
     ['Bench Press', 'barbell'], ['Skullcrushers', 'barbell'],
     ['Chin-up', 'bodyweight'], ['Glute-ham raise', 'bodyweight'], ['Dips', 'bodyweight']

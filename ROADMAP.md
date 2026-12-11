@@ -162,9 +162,10 @@ merge above covers what a training log needs.
 - [x] Load the PWA from the server in Safari; sync verified on the phone
 - [ ] Add to Home Screen; standalone launch, status bar and icon look right in dark
 - [x] Offline launch and logging verified on the phone, then a clean push on reconnect (2026-12-09)
-- [ ] Hide or explain the heart-rate button when `navigator.bluetooth` is missing, so
-      Safari doesn't offer something it can't do
-- [ ] Keep the screen awake during a session (Wake Lock API), if it behaves in standalone
+- [x] Hide or explain the heart-rate button when `navigator.bluetooth` is missing, so
+      Safari doesn't offer something it can't do (the top-bar button is hidden; Settings explains)
+- [ ] Keep the screen awake during a rest (Wake Lock API, re-taken when the app comes back
+      to the front): built, still to be checked in standalone on the phone
 - [ ] Check storage survives: iOS can evict website data for sites not opened in a
       while. The server copy makes this recoverable, but it should be known
 - [ ] Real training maxes entered
