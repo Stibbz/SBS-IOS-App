@@ -3083,12 +3083,14 @@ function renderSettings(root) {
     : 'No server set, so this device is the only copy. Export regularly, or set a '
       + 'server above so the data lives somewhere that gets backed up.'));
   const row = el('div', 'btn-row');
-  const copy = btn('btn ghost', 'Copy export', async () => {
+  row.appendChild(btn('btn ghost', 'Save a file', saveExportFile));
+  const copy = btn('btn ghost', 'Copy', async () => {
+    await flushSave();
     const text = JSON.stringify(store.exportAll());
     try {
       await navigator.clipboard.writeText(text);
       copy.textContent = 'Copied ✓';
-      setTimeout(() => { copy.textContent = 'Copy export'; }, 1600);
+      setTimeout(() => { copy.textContent = 'Copy'; }, 1600);
     } catch {
       openTextSheet('Your data', text);
     }
@@ -3480,10 +3482,47 @@ function openTextSheet(title, text) {
   });
 }
 
+/**
+ * The export as a file. On iOS the share sheet saves it to Files or sends it
+ * anywhere; elsewhere it downloads. The name carries a date and nothing else.
+ */
+async function saveExportFile() {
+  await flushSave();
+  const json = JSON.stringify(store.exportAll(), null, 1);
+  const name = `sbs-export-${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([json], name, { type: 'application/json' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file] });
+      return;
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return;   // closed the share sheet
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
 function openRestoreSheet() {
   openSheet('Restore data', (panel) => {
-    panel.appendChild(el('div', 'sheet-lead', 'Paste data you copied out earlier. This replaces everything currently stored.'));
+    panel.appendChild(el('div', 'sheet-lead', 'Pick an export file or paste one. Sessions and settings in it '
+      + 'replace the ones here; anything it does not include is left alone.'));
+    const pick = el('input');
+    pick.type = 'file';
+    pick.accept = 'application/json,.json';
+    pick.hidden = true;
+    pick.onchange = async () => {
+      const f = pick.files?.[0];
+      if (f) ta.value = await f.text();
+    };
+    panel.appendChild(pick);
+    panel.appendChild(btn('btn ghost block', 'Choose a file', () => pick.click()));
     const ta = el('textarea', 'text-input');
+    ta.style.marginTop = '10px';
     ta.style.minHeight = '180px';
     ta.placeholder = '{ ... }';
     panel.appendChild(ta);
@@ -3495,6 +3534,8 @@ function openRestoreSheet() {
         const payload = parsed.docs
           ? parsed
           : { docs: window.SBSStore.stateToDocs({ ...defaultState(), ...parsed }) };
+        // Anything not yet saved goes in first, so the import lands on top of it.
+        await flushSave();
         await store.importAll(payload);
         closeSheet();
         afterRemoteChange();

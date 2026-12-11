@@ -54,6 +54,9 @@
 **/DerivedData/
 **/.capacitor/
 
+# App exports (Settings > Data > Save a file): a full training log.
+**/sbs-export-*.json
+
 # Training data. The database is the system of record and belongs on the
 # server, backed up — never in git.
 **/*.db
