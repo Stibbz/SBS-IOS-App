@@ -1169,3 +1169,15 @@ body.dragging { overflow: hidden; }
 .plan-day.drop-bad .plan-lift.clash { box-shadow: inset 3px 0 0 var(--warn); background: rgba(255, 122, 102, 0.12); }
 .plan-add.full { color: var(--ink-faint); font-weight: 500; }
 .pick.disabled { opacity: 0.42; cursor: not-allowed; }
+
+/* Program picker (setup step 1). */
+.prog-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.prog { display: block; width: 100%; text-align: left; padding: 12px 14px; border-radius: 14px; background: var(--raised); border: 1.5px solid transparent; color: var(--ink); }
+.prog.on { border-color: var(--blue); background: rgba(91, 141, 239, 0.12); }
+.prog.soon { opacity: 0.55; }
+.prog-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.prog-head b { font-size: 1rem; }
+.prog-head small { color: var(--ink-dim); font-size: 0.8rem; text-align: right; max-width: 48%; }
+.prog-body { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 0.9rem; line-height: 1.4; color: var(--ink-dim); }
+.prog-body i { display: block; font-style: normal; font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-faint); }
+.prog-note { color: var(--green); }

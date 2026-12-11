@@ -30,6 +30,8 @@ function defaultState() {
       keepAwake: true
     },
     config: {
+      // Which SBS program (workbook) this log follows. Chosen at setup, fixed for a cycle.
+      program: 'hypertrophy',
       frequency: '3x',
       sets: 4,
       singleAt8Pct: 0.9,
@@ -60,7 +62,7 @@ const store = new window.SBSStore.Store();
 function seedLifts(s) {
   for (const slot of E.ALL_SLOTS) {
     if (!s.config.lifts[slot.id]) {
-      s.config.lifts[slot.id] = { name: slot.defaultName, startTm: null, sets: null };
+      s.config.lifts[slot.id] = { name: E.defaultNameFor(slot.id, s.config.program) || slot.defaultName, startTm: null, sets: null };
     }
   }
   return s;
@@ -99,7 +101,7 @@ const days = () => programSplit()
  * is trained. Each lift stays on exactly one day a week, as the program needs.
  */
 function programSplit() {
-  const base = E.SPLITS[state.config.frequency] || E.SPLITS['3x'];
+  const base = E.splitFor(state.config.frequency);
   const dayOf = state.config.dayOf || {};
   if (!Object.keys(dayOf).length) return base;
   const out = base.map((d) => ({ ...d, lifts: [] }));
@@ -156,7 +158,7 @@ function liftEntryIn(week, liftId) {
 }
 
 function setsFor(liftId) {
-  return Number(state.config.lifts[liftId]?.sets) || Number(state.config.sets) || 4;
+  return Number(state.config.lifts[liftId]?.sets) || Number(state.config.sets) || E.PROGRAMS[programId()].sets;
 }
 
 /** Set count for one lift in one session. The sets dropdown on the workout
@@ -630,7 +632,13 @@ const ICONS = {
 
 const chevron = (label) => `${esc(label)}<span class="chev">${ICONS.chevron}</span>`;
 
+/** The program this log runs, as the engine knows it. */
+function programId() {
+  return E.PROGRAMS[state.config.program] ? state.config.program : 'hypertrophy';
+}
+
 function render() {
+  E.setProgram(programId());
   invalidateTm();
   const root = $('#app');
   root.innerHTML = '';
@@ -2091,9 +2099,10 @@ function renderProgram(root) {
   });
 
   const info = el('div', 'notice');
-  info.innerHTML = '<b>How this progresses.</b> Intensity climbs 2.5 points a week in three-week waves, '
-    + 'and each block starts 2.5 points above the last. Weeks 7, 14 and 21 are deloads at 60%. '
-    + 'Your training max moves only on the last set of each lift.';
+  const pct = (w) => `${Math.round(E.intensityForWeek(w, false) * 1000) / 10}%`;
+  info.innerHTML = `<b>How this progresses.</b> ${esc(PROGRAM_INFO[programId()].name)} runs three 7-week blocks. `
+    + `Main lifts start at ${pct(1)} and reach ${pct(20)} in week 20, in three-week waves. `
+    + `Weeks 7, 14 and 21 are deloads at ${pct(7)}. Your training max moves only on the last set of each lift.`;
   root.appendChild(info);
 
   root.appendChild(el('h2', 'section-title', 'Training max response'));
@@ -3341,8 +3350,18 @@ function startNextCycle(r) {
 
 /* ---------- Setup ------------------------------------------------------- */
 
+function frequencyLabel(k) {
+  const n = String(k).replace(/^lf/, '').replace(/x.*/, '');
+  if (!E.isLowFrequency(k)) return `${n} days a week · full body`;
+  const layout = /x([ab])$/.exec(k)?.[1];
+  return `${n} days a week · lower frequency${layout ? `, layout ${layout.toUpperCase()}` : ''}`;
+}
 function frequencyItems() {
-  return Object.keys(E.SPLITS).map((k) => ({ value: k, label: `${k.replace('x', '')} days a week`, sub: E.SPLITS[k].map((d) => d.name).join(', ') }));
+  const prog = E.PROGRAM_LIST.find((x) => x.id === programId());
+  return prog.frequencies.map((k) => ({
+    value: k, label: frequencyLabel(k),
+    sub: E.splitFor(k).map((d) => d.lifts.map((id) => state.config.lifts[id]?.name || id).slice(0, 2).join(' + ')).join(' · ')
+  }));
 }
 
 function setFrequency(v) {
@@ -3526,19 +3545,21 @@ function planDayItems(i) {
 function placeProblem(item, dayIndex, skipKey) {
   const dayName = days()[dayIndex].name;
   const others = planDayItems(dayIndex).filter((o) => o.key !== skipKey);
-  if (item.pattern) {
+  // Lower-frequency templates pair same-pattern lifts on purpose, so R1 and R2 are full-body rules only.
+  const fullBody = !E.isLowFrequency(state.config.frequency);
+  if (item.pattern && fullBody) {
     const same = others.find((o) => o.pattern === item.pattern);
     if (same) {
       return { src: SRC.workbook, row: same.key,
-        text: `${dayName} already has ${same.name}, another ${item.pattern}. SBS puts one lift of each pattern on a day, so the other one goes on a different day.` };
+        text: `${dayName} already has ${same.name}, another ${item.pattern}. SBS's full-body templates put one lift of each pattern on a day, so the other one goes on a different day.` };
     }
   }
   const mainHere = (id) => others.some((o) => o.liftId === id);
-  if (item.liftId === 'squat' && mainHere('deadlift')) {
-    return { src: SRC.workbook, row: 'lift:deadlift', text: `${dayName} already has your main deadlift. SBS never puts the main squat and the main deadlift on one day.` };
+  if (fullBody && item.liftId === 'squat' && mainHere('deadlift')) {
+    return { src: SRC.workbook, row: 'lift:deadlift', text: `${dayName} already has your main deadlift. SBS's full-body templates never put the main squat and the main deadlift on one day.` };
   }
-  if (item.liftId === 'deadlift' && mainHere('squat')) {
-    return { src: SRC.workbook, row: 'lift:squat', text: `${dayName} already has your main squat. SBS never puts the main squat and the main deadlift on one day.` };
+  if (fullBody && item.liftId === 'deadlift' && mainHere('squat')) {
+    return { src: SRC.workbook, row: 'lift:squat', text: `${dayName} already has your main squat. SBS's full-body templates never put the main squat and the main deadlift on one day.` };
   }
   if (item.accessory) {
     const n = others.filter((o) => !o.liftId).length;
@@ -3555,6 +3576,10 @@ function dropProblem(key, toDay) {
   if (key.startsWith('lift:')) {
     const id = key.slice(5);
     if (dayIndexFor(id) === toDay) return null;
+    if (E.isLowFrequency(state.config.frequency)) {
+      return { src: SRC.workbook,
+        text: 'The lower-frequency version of SBS groups each lift with related ones on set days, so lifts stay where the workbook puts them. Choose a full-body week to move them.' };
+    }
     return placeProblem({ name: state.config.lifts[id]?.name, pattern: SLOT_PATTERN[id], liftId: id }, toDay);
   }
   const [, from, j] = key.split(':').map(Number);
@@ -3588,17 +3613,18 @@ function dayWarnings(i) {
     .concat((x.accessories || []).map((a, j) => ({ key: `acc:${i}:${j}`, name: a.name, pattern: namePattern(a.name), main: false })));
   const byPattern = {};
   for (const e of entries) if (e.pattern) (byPattern[e.pattern] = byPattern[e.pattern] || []).push(e);
+  const fullBody = !E.isLowFrequency(state.config.frequency);
   for (const [pattern, list] of Object.entries(byPattern)) {
-    if (list.length < 2) continue;
+    if (list.length < 2 || !fullBody) continue;
     const lead = list.find((e) => e.main) || list[0];
     const others = list.filter((e) => e !== lead);
     out.push({ level: 'warn', src: SRC.workbook, rows: others.map((e) => e.key),
       text: `${others.map((e) => e.name).join(' and ')} ${others.length > 1 ? 'are' : 'is'} another ${pattern} on the same day as ${lead.name}. `
-        + 'SBS never puts two lifts of one pattern on a day: move it to a day without one.' });
+        + 'SBS\'s full-body templates never put two lifts of one pattern on a day: move it to a day without one.' });
   }
   const mains = d.lifts.filter((id) => E.isMainLift(id));
-  if (mains.includes('squat') && mains.includes('deadlift')) {
-    out.push({ level: 'warn', src: SRC.workbook, rows: ['lift:deadlift'], text: 'SBS never puts squat and deadlift on the same day. Move one of them.' });
+  if (fullBody && mains.includes('squat') && mains.includes('deadlift')) {
+    out.push({ level: 'warn', src: SRC.workbook, rows: ['lift:deadlift'], text: 'SBS\'s full-body templates never put squat and deadlift on the same day. Move one of them.' });
   }
   if (!d.lifts.length) out.push({ level: 'info', rows: [], text: 'No program lifts on this day yet. Drag one here.' });
   return out;
@@ -3773,7 +3799,8 @@ function liftsCard(title) {
     }
   };
   group('Main lifts', E.MAIN_SLOTS);
-  group('Auxiliaries · 5 points lower', E.AUX_SLOTS);
+  const gap = Math.round((E.intensityForWeek(1, false) - E.intensityForWeek(1, true)) * 100);
+  group(`Auxiliaries · ${gap} points lower`, E.AUX_SLOTS);
   card.appendChild(btn('btn ghost block', 'Estimate a max from a set I have done', openEstimator));
   return card;
 }
@@ -3998,13 +4025,13 @@ function enableDrag(container, onDrop, validate) {
 function openAlternativesSheet(liftId) {
   const slot = E.ALL_SLOTS.find((x) => x.id === liftId);
   const lift = state.config.lifts[liftId];
-  const options = E.ALTERNATIVES[liftId].slice();
+  const options = E.alternativesFor(liftId).slice();
   // An older plan may hold a name from before the lists; keep showing it so it can be swapped out.
   if (!options.includes(lift.name)) options.unshift(lift.name);
   const takenBy = (n) => E.ALL_SLOTS.find((s) => s.id !== liftId && state.config.lifts[s.id]?.name === n);
   const items = options.map((n) => {
     const other = takenBy(n);
-    const sub = other ? `Already your ${other.slot.toLowerCase()}` : n === slot.defaultName ? 'Program default' : null;
+    const sub = other ? `Already your ${other.slot.toLowerCase()}` : n === E.defaultNameFor(liftId) ? 'Program default' : null;
     return { value: n, label: n, sub, disabled: !!other };
   });
   pickerSheet(`${slot.slot}`, items, lift.name, (name) => {
@@ -4138,16 +4165,93 @@ function weekCard(title) {
   card.appendChild(formRow('Sets per exercise', stepper(state.config.sets, {
     step: 1, min: 2, max: 8,
     onChange: (v) => { state.config.sets = v; save(); render(); }
-  }), 'SBS default 4: three plus a last set'));
+  }), `SBS default for this program: ${E.PROGRAMS[programId()].sets}, the last one to failure`));
   return card;
 }
 
+/*
+ * The six SBS programs, described in our own words from the bundle's
+ * instructions document (who each is for, how it progresses). The document
+ * itself stays out of the repo.
+ */
+const PROGRAM_INFO = {
+  hypertrophy: {
+    name: 'Hypertrophy Template', goal: 'Muscle growth',
+    who: 'Lifters with some training behind them whose main goal is building muscle.',
+    how: '21 weeks. Each lift gets a few sets plus a last set to failure; beat the rep target and your max goes up. Stays at or below 82.5% of your max.',
+    note: 'In Greg\'s data on people running these programs, a close second for results.'
+  },
+  rtf: {
+    name: 'Strength · Reps to failure', goal: 'Strength',
+    who: 'Intermediate lifters after a bigger squat, bench and deadlift who would rather go to failure than judge reps in reserve.',
+    how: '21 weeks, heavier block by block, ending ready to test your maxes. Four sets plus a last set to failure that moves your max.',
+    note: 'In Greg\'s data on people running these programs, the best results.'
+  },
+  rir: {
+    name: 'Strength · Last set RIR', goal: 'Strength',
+    who: 'Intermediate strength lifters who can judge how many reps they had left in a set.',
+    how: '21 weeks. Do the listed sets, then rate the reps left on the last one. More left than the target raises your max.'
+  },
+  strength: {
+    name: 'Strength · Sets to RIR', goal: 'Strength',
+    who: 'Strength lifters who judge reps in reserve well and like the day\'s volume to follow how they feel.',
+    how: '21 weeks. Keep doing sets of the listed reps until one reaches the reps-in-reserve cutoff. More sets than planned raises your max, fewer lowers it.'
+  },
+  lp: {
+    name: 'Linear Progression', goal: 'Strength for beginners',
+    who: 'New lifters, or anyone coming back after a layoff, who can still add strength almost every week.',
+    how: 'Open-ended. Fixed sets and reps; the reps you had left on the last set decide how much the weight goes up.'
+  },
+  novice: {
+    name: 'Novice Hypertrophy', goal: 'Muscle for beginners',
+    who: 'New lifters, or anyone coming back after a layoff, whose goal is muscle size.',
+    how: 'Open-ended. Start at 3 sets of 8, add sets and reps up to 5 sets of 12, then add weight. Around 20 exercises across the week.'
+  }
+};
+
+/** Program cards for step 1. Picking one resets lift names and sets to that workbook's defaults. */
+function programCard(title) {
+  const card = settingsCard(title);
+  card.appendChild(el('div', 'card-note', 'Each is a separate SBS spreadsheet with its own progression. Tap one to read who it suits.'));
+  const list = el('div', 'prog-list');
+  for (const p of E.PROGRAM_LIST) {
+    const info = PROGRAM_INFO[p.id];
+    const on = programId() === p.id;
+    const b = btn(`prog${on ? ' on' : ''}${p.ready ? '' : ' soon'}`, null, () => {
+      if (!p.ready) { toast(`${info.name} is coming next. Its engine has to match its workbook first.`, 2600); return; }
+      chooseProgram(p.id);
+    });
+    b.setAttribute('aria-pressed', String(on));
+    b.innerHTML = `<span class="prog-head"><b>${esc(info.name)}</b><small>${esc(p.ready ? info.goal : `${info.goal} · coming next`)}</small></span>`
+      + (on ? `<span class="prog-body"><span><i>Best for</i> ${esc(info.who)}</span><span><i>How it works</i> ${esc(info.how)}</span>`
+        + `${info.note ? `<span class="prog-note">${esc(info.note)}</span>` : ''}<small class="advice-src">Source: SBS program instructions</small></span>` : '');
+    list.appendChild(b);
+  }
+  card.appendChild(list);
+  return card;
+}
+
+function chooseProgram(id) {
+  if (id === programId()) return;
+  state.config.program = id;
+  E.setProgram(id);
+  const prog = E.PROGRAM_LIST.find((x) => x.id === id);
+  for (const slot of E.ALL_SLOTS) {
+    const lift = state.config.lifts[slot.id];
+    if (lift) lift.name = E.defaultNameFor(slot.id, id);
+  }
+  state.config.sets = E.PROGRAMS[id].sets;
+  if (!prog.frequencies.includes(state.config.frequency)) { applyFrequency('3x'); return; }
+  save();
+  render();
+}
+
 let setupStep = 0;
-const SETUP_STEPS = ['Your week', 'Lifts and maxes', 'Arrange your week', 'Check and start'];
+const SETUP_STEPS = ['Program and week', 'Lifts and maxes', 'Arrange your week', 'Check and start'];
 
 function renderSetup(root) {
   const head = el('div', 'page-head setup');
-  head.appendChild(el('div', 'page-sub', `Stronger By Science · Hypertrophy · step ${setupStep + 1} of ${SETUP_STEPS.length}`));
+  head.appendChild(el('div', 'page-sub', `Stronger By Science · ${PROGRAM_INFO[programId()].name} · step ${setupStep + 1} of ${SETUP_STEPS.length}`));
   head.appendChild(el('h1', null, SETUP_STEPS[setupStep]));
   root.appendChild(head);
   const dots = el('div', 'steps');
@@ -4159,8 +4263,9 @@ function renderSetup(root) {
   root.appendChild(dots);
 
   if (setupStep === 0) {
-    root.appendChild(el('div', 'notice info', 'Pick how many days a week you train. Each day gets the program\'s lifts for that split; '
-      + 'you can move lifts between days in the next step.'));
+    root.appendChild(programCard('Program'));
+    root.appendChild(el('div', 'notice info', 'Pick how many days a week you train. Full body trains each lift pattern on more days, which SBS finds slightly better; '
+      + 'lower frequency is the same program with fewer patterns per day.'));
     root.appendChild(weekCard('Training week'));
   } else if (setupStep === 1) {
     const intro = el('div', 'notice info');
@@ -4288,6 +4393,8 @@ function renderSettings(root) {
     fmt: (v) => new Date(v * DAY_MS).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }),
     onChange: (v) => { state.cycle.startedOn = new Date(v * DAY_MS).toISOString().slice(0, 10); save(); }
   }), 'Day 1 of week 1. The other days keep the spacing of the weekdays below.'));
+  cycle.appendChild(formRow('Program', el('span', 'val static', PROGRAM_INFO[programId()].name),
+    'Fixed for the cycle: the weights so far come from it. Pick another when you set up a new cycle.'));
   cycle.appendChild(formRow('Training days', pickerButton('Training days per week', frequencyItems(), state.config.frequency, setFrequency)));
   days().forEach((d, i) => {
     cycle.appendChild(formRow(`${d.name} on`, pickerButton(`${d.name} on`, WEEKDAYS.map((x) => ({ value: x, label: x })),
@@ -4439,9 +4546,9 @@ function renderSettings(root) {
 
   const about = settingsCard('About');
   const aboutText = el('div', 'card-note');
-  aboutText.innerHTML = 'The programming here is the <b>SBS Hypertrophy Template</b> by Greg Nuckols '
+  aboutText.innerHTML = `The programming here is the <b>SBS ${esc(PROGRAM_INFO[programId()].name)}</b> program by Greg Nuckols `
     + '(Stronger By Science). Intensities, rep targets, set counts and the training-max response table are '
-    + 'taken from that spreadsheet. This app is a logger for it, not a replacement for the original.';
+    + 'taken from that program\'s spreadsheet. This app is a logger for it, not a replacement for the original.';
   about.appendChild(aboutText);
   root.appendChild(about);
 }
