@@ -53,5 +53,5 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8788/api/push -H 'Content-Type: application/json' \
             -H 'X-SBS-Profile: second' -d '{"docs":[],"user":"default"}')" = 409
           # The app shell is served from the same origin
-          curl -fs localhost:8788/sw.js | grep -q "sbs-hypertrophy-v23"
+          curl -fs localhost:8788/sw.js | grep -q "sbs-hypertrophy-v24"
           echo "Server smoke test passed."
