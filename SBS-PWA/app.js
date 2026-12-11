@@ -4178,11 +4178,15 @@ function enableDrag(container, onDrop, validate) {
   const autoScroll = () => {
     if (!dragging) { scroller = null; return; }
     const edge = 90;
-    const h = window.innerHeight;
-    const bottom = h - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--nav-h')) || 64);
+    // The tab bar is hidden during setup; measure it rather than assume it.
+    const nav = document.getElementById('nav');
+    const navTop = nav && nav.offsetParent !== null ? nav.getBoundingClientRect().top : window.innerHeight;
+    const bottom = Math.min(window.innerHeight, navTop);
+    // Capped, so a day can be aimed at instead of shooting past it.
+    const speed = (d) => Math.min(10, Math.ceil(d / 8));
     let dy = 0;
-    if (lastY < edge) dy = -Math.ceil((edge - lastY) / 6);
-    else if (lastY > bottom - edge) dy = Math.ceil((lastY - (bottom - edge)) / 6);
+    if (lastY < edge) dy = -speed(edge - lastY);
+    else if (lastY > bottom - edge) dy = speed(lastY - (bottom - edge));
     if (dy) { window.scrollBy(0, dy); move(lastX, lastY); }
     scroller = requestAnimationFrame(autoScroll);
   };
