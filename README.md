@@ -153,9 +153,15 @@ is who:
   so it keeps it. Only do this when the proxy is the *only* way to reach the server: the
   server believes the header.
 
+  With Authentik forward-auth the header is `X-authentik-username`. The Traefik
+  middleware must list it under `authResponseHeaders`, which also overwrites any copy a
+  client sends. Keep any route that skips the login (for the manifest and icons, say)
+  limited to those paths so it can never reach `/api/`. People switch by signing in as
+  someone else; a shared device opens whichever log belongs to the current login.
+
 A database from before people existed is migrated on first start: its log becomes the
-default person's, and the old table is kept, renamed, as a fallback. A device that last
-synced as one person refuses to push into another person's log.
+default person's, and the old table is kept, renamed, as a fallback. In profile mode a device
+that last synced as one person refuses to push into another person's log.
 
 ## Your data
 
