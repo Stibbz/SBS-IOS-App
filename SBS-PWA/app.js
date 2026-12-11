@@ -1751,14 +1751,18 @@ function renderProgram(root) {
 
 /* ---------- People -------------------------------------------------------- */
 
-// Who else trains from this server. Fetched, never stored: the server is the
-// list's home. null until the first answer.
-let people = null;
+// Who else trains from this server. The server holds the list; this device
+// keeps the last answer so switching person still works with no signal.
+const PEOPLE_KEY = 'sbs.people';
+let people = (() => {
+  try { return JSON.parse(localStorage.getItem(PEOPLE_KEY)) || null; } catch { return null; }
+})();
 
 async function loadPeople() {
   if (!store.serverUrl || !store.listProfiles) return null;
   try {
     people = await store.listProfiles();
+    try { localStorage.setItem(PEOPLE_KEY, JSON.stringify(people)); } catch { /* private mode */ }
   } catch (err) {
     // Offline or signed out: keep whatever we had.
   }
