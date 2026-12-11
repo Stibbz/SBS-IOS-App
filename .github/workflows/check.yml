@@ -57,5 +57,5 @@ jobs:
             -d '{"docs":[{"id":"session:c2:1-0","body":{"synthetic":true},"updatedAt":1000}]}' \
             | grep -q '"applied":\["session:c2:1-0"\]'
           # The app shell is served from the same origin
-          curl -fs localhost:8788/sw.js | grep -q "sbs-hypertrophy-v37"
+          curl -fs localhost:8788/sw.js | grep -q "sbs-hypertrophy-v38"
           echo "Server smoke test passed."

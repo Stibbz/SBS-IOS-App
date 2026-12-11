@@ -213,6 +213,27 @@ const ok = (cond, label) => {
     state.sessions = saved; state.config.lifts.back3.startTm = null; chooseProgram(before); invalidateTm();
     return r;
   }), 'Linear Progression: 3×3 at 87.5%, back lifts on its days, +3% for 2 RIR, no deload');
+  // Novice Hypertrophy: sets, then reps, then weight; a missed set repeats the week
+  ok(await page.evaluate(() => {
+    const before = programId();
+    chooseProgram('novice');
+    const saved = state.sessions; state.sessions = {};
+    state.config.lifts.nPec1.startTm = 40; invalidateTm();
+    const d = dayIndexFor('nPec1');
+    const logWeek = (w, miss) => {
+      const p = liftPlan('nPec1', w);
+      ensureSession(w, d).lifts.nPec1 = { sets: p.sets.map((x, i) => ({ weight: x.weight, reps: miss && i === 0 ? x.targetReps - 1 : x.targetReps, done: true, at: 1 })) };
+      invalidateTm();
+    };
+    logWeek(1); const w2 = liftPlan('nPec1', 2);
+    logWeek(2, true); const w3 = liftPlan('nPec1', 3);
+    for (let w = 3; w <= 10; w++) logWeek(w);
+    const w11 = liftPlan('nPec1', 11);
+    const r = w2.sets.length === 4 && w2.normalReps === 8 && w3.sets.length === 4 && w11.weight === 45 && w11.sets.length === 3 && w11.normalReps === 8
+      && days().length === 3;
+    state.sessions = saved; state.config.lifts.nPec1.startTm = null; chooseProgram(before); invalidateTm();
+    return r;
+  }), 'Novice: 3×8 to 4×8, a miss repeats, +10% after 5×12');
   // Every ready program renders home, workout, progress and plan without errors
   for (const id of await page.evaluate(() => E.PROGRAM_LIST.filter((x) => x.ready).map((x) => x.id))) {
     await page.evaluate((pid) => { chooseProgram(pid); for (const v of ['home', 'today', 'progress', 'plan', 'settings']) { view = v; render(); } }, id);
