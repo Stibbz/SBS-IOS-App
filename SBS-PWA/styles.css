@@ -1155,3 +1155,9 @@ body.dragging { overflow: hidden; }
 .advice-item .chip-row { margin-top: 8px; }
 .advice-item .chip-btn { min-height: 32px; font-size: 0.82rem; }
 .plan-lift-name b .chev { margin-left: 6px; }
+.advice-src { display: block; margin-top: 4px; font-size: 0.74rem; opacity: 0.75; }
+.balance-bar { position: relative; }
+.balance-bar u { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--ink-faint); opacity: 0.6; }
+.balance-row.high .balance-bar i { background: var(--blue); }
+.balance-row.neutral .balance-bar i { background: var(--raised-2); }
+.balance-row.neutral b, .balance-row.neutral .balance-name { color: var(--ink-faint); }

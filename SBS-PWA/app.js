@@ -3451,34 +3451,25 @@ function dayExtras() {
   return state.config.extras;
 }
 
-/** Exercises and sets per muscle group in a normal week. */
-function muscleBalance() {
-  const tally = Object.fromEntries(MUSCLES.map((m) => [m, { exercises: 0, sets: 0 }]));
-  const add = (muscles, sets) => {
-    for (const m of muscles) {
-      if (!tally[m]) tally[m] = { exercises: 0, sets: 0 };
-      tally[m].exercises += 1;
-      tally[m].sets += sets;
-    }
-  };
-  const extras = dayExtras();
-  days().forEach((d, i) => {
-    for (const id of d.lifts) add(liftMuscles(id), setsFor(id));
-    const x = extras[i];
-    if (x?.upperBack) add(guessMuscles(x.upperBack).length ? guessMuscles(x.upperBack) : ['Back'], 3);
-    for (const a of x?.accessories || []) add(accessoryMuscles(a), Number(a.sets) || 3);
-  });
-  return tally;
-}
-
 /*
- * Balance guidance. A first set of rules of thumb, not part of SBS:
- *   - weekly targets per muscle group (exercises a week),
- *   - movement patterns, so one day does not double up (deadlift and RDL),
- *   - pushing against pulling volume,
- *   - upper back on 2 or 3 days, as the program suggests.
+ * Balance guidance, from Stronger By Science's own material only. Each rule
+ * names its source on screen. See the planner rules doc for the full list.
+ *   R1 one lift per movement pattern per day    SBS workbook day templates
+ *   R2 squat and deadlift never on one day       SBS workbook day templates
+ *   R3 each pattern on two days a week           SBS workbook day templates
+ *   R4 weekly sets: <10 low, 10-20 moderate      Nuckols, "The new training volume"
+ *   R5 fractional sets (helpers count half)      Nuckols, "The new training volume"
+ *   R6 2+ days per muscle slightly better        Nuckols, "Training frequency for muscle growth"
+ *   R7 upper back on 2 or 3 days                 SBS instructions (to be re-checked)
  */
-const MUSCLE_TARGET = { Chest: 2, Back: 2, Shoulders: 2, Legs: 3, Biceps: 1, Triceps: 1, Core: 0, Calves: 0 };
+const SRC = {
+  workbook: 'SBS workbook day templates',
+  volume: 'Nuckols, The new training volume (SBS)',
+  frequency: 'Nuckols, Training frequency for muscle growth (SBS)',
+  upperBack: 'SBS program instructions'
+};
+// Muscle groups the volume rule applies to. Core and calves are counted but not flagged.
+const VOLUME_MUSCLES = ['Chest', 'Back', 'Shoulders', 'Legs', 'Biceps', 'Triceps'];
 const SUGGEST = {
   Chest: ['Cable flyes', 'Pec deck'], Back: ['Lat pulldown', 'Cable rows'], Shoulders: ['Lateral raises', 'Rear delt flyes'],
   Legs: ['Leg curls', 'Leg extensions'], Biceps: ['Cable curls', 'Hammer curls'], Triceps: ['Triceps pushdowns', 'Overhead extensions'],
@@ -3488,6 +3479,11 @@ const SLOT_PATTERN = {
   squat: 'squat', squatAux1: 'squat', squatAux2: 'squat', deadlift: 'hinge', deadliftAux: 'hinge',
   bench: 'horizontal press', benchAux1: 'horizontal press', benchAux2: 'horizontal press', ohp: 'overhead press', ohpAux: 'overhead press'
 };
+// Helpers each slot works hard enough to count as half a set (R5).
+const SLOT_HELPERS = {
+  bench: ['Triceps', 'Shoulders'], benchAux1: ['Triceps', 'Shoulders'], benchAux2: ['Triceps', 'Shoulders'],
+  ohp: ['Triceps'], ohpAux: ['Triceps'], deadliftAux: ['Back']
+};
 function namePattern(name) {
   const n = String(name || '').toLowerCase();
   if (/romanian|rdl|stiff|good ?morning|deadlift|block pull|rack pull|hip thrust|back extension|hyperextension/.test(n)) return 'hinge';
@@ -3496,10 +3492,16 @@ function namePattern(name) {
   if (/bench|chest press|floor press|incline press|decline press|push.?up|dips?\b/.test(n)) return 'horizontal press';
   return null;
 }
-const PUSH = new Set(['Chest', 'Shoulders', 'Triceps']);
-const PULL = new Set(['Back', 'Biceps']);
+/** Full and half muscles for a free-named exercise (R5): rows and pulldowns work the biceps by half. */
+function nameHelpers(name, primary) {
+  const n = String(name || '').toLowerCase();
+  const out = [];
+  if (primary.includes('Back') && /row|pull|chin/.test(n) && !primary.includes('Biceps')) out.push('Biceps');
+  if (primary.includes('Chest') && /press|push.?up|dip/.test(n) && !primary.includes('Triceps')) out.push('Triceps');
+  return out;
+}
 
-/** Warnings for one training day: [{ level: 'warn' | 'info', text, rows: [dragKey] }]. */
+/** Warnings for one training day: [{ level, text, src, rows: [dragKey] }]. */
 function dayWarnings(i) {
   const d = days()[i];
   const x = dayExtras()[i];
@@ -3513,39 +3515,63 @@ function dayWarnings(i) {
     if (list.length < 2) continue;
     const lead = list.find((e) => e.main) || list[0];
     const others = list.filter((e) => e !== lead);
-    out.push({ level: 'warn', rows: others.map((e) => e.key),
+    out.push({ level: 'warn', src: SRC.workbook, rows: others.map((e) => e.key),
       text: `${others.map((e) => e.name).join(' and ')} ${others.length > 1 ? 'are' : 'is'} another ${pattern} on the same day as ${lead.name}. `
-        + 'Move it to a day without one, so each gets trained fresh.' });
+        + 'SBS never puts two lifts of one pattern on a day: move it to a day without one.' });
   }
   const mains = d.lifts.filter((id) => E.isMainLift(id));
   if (mains.includes('squat') && mains.includes('deadlift')) {
-    out.push({ level: 'warn', rows: ['lift:deadlift'], text: 'Squat and deadlift as main lifts on one day is a very hard day. Spread them out if you can.' });
+    out.push({ level: 'warn', src: SRC.workbook, rows: ['lift:deadlift'], text: 'SBS never puts squat and deadlift on the same day. Move one of them.' });
   }
-  const count = entries.length + (x.upperBack ? 1 : 0);
-  if (count > 7) out.push({ level: 'warn', rows: [], text: `${count} exercises: likely well over 90 minutes. Move something to a lighter day.` });
-  if (!d.lifts.length) out.push({ level: 'info', rows: [], text: 'No program lifts on this day yet. Drag one here, or keep it as an accessory day.' });
+  if (!d.lifts.length) out.push({ level: 'info', rows: [], text: 'No program lifts on this day yet. Drag one here.' });
   return out;
 }
 
-/** Warnings and suggestions for the week as a whole. */
+/** Weekly sets per muscle group, counted fractionally (R5), and the days each is trained. */
+function muscleBalance() {
+  const tally = Object.fromEntries(MUSCLES.map((m) => [m, { sets: 0, days: new Set(), exercises: 0 }]));
+  const add = (full, half, sets, day) => {
+    for (const m of full) { tally[m].sets += sets; tally[m].days.add(day); tally[m].exercises += 1; }
+    for (const m of half) if (!full.includes(m)) { tally[m].sets += sets / 2; tally[m].days.add(day); }
+  };
+  const extras = dayExtras();
+  days().forEach((d, i) => {
+    for (const id of d.lifts) add(liftMuscles(id), SLOT_HELPERS[id] || [], setsFor(id), i);
+    const x = extras[i];
+    if (x?.upperBack) {
+      const full = guessMuscles(x.upperBack).filter((m) => m === 'Back');
+      add(full.length ? full : ['Back'], ['Biceps'], 3, i);
+    }
+    for (const a of x?.accessories || []) {
+      const full = accessoryMuscles(a);
+      add(full, nameHelpers(a.name, full), Number(a.sets) || 3, i);
+    }
+  });
+  for (const m of MUSCLES) tally[m].days = tally[m].days.size;
+  return tally;
+}
+
+/** Weekly advice: [{ level, text, src, muscle? }]. */
 function weekAdvice() {
   const tally = muscleBalance();
   const out = [];
-  const missing = MUSCLES.filter((m) => tally[m].exercises < MUSCLE_TARGET[m]);
-  for (const m of missing) {
-    out.push({ level: 'warn', muscle: m,
-      text: `${m}: ${tally[m].exercises} exercise${tally[m].exercises === 1 ? '' : 's'} a week. Aim for at least ${MUSCLE_TARGET[m]}.` });
+  for (const m of VOLUME_MUSCLES) {
+    const t = tally[m];
+    if (t.sets < 10) {
+      out.push({ level: 'warn', muscle: m, src: SRC.volume,
+        text: `${m}: ${fmtNum(t.sets)} sets a week, which SBS calls low volume (under 10). More volume tends to mean more growth.` });
+    } else if (t.days === 1) {
+      out.push({ level: 'info', src: SRC.frequency,
+        text: `${m} is only trained on one day. Spreading the same sets over two days grows slightly more.` });
+    }
   }
-  const push = [...PUSH].reduce((a, m) => a + tally[m].sets, 0);
-  const pull = [...PULL].reduce((a, m) => a + tally[m].sets, 0);
-  if (push > pull * 1.5 && push - pull >= 6) {
-    out.push({ level: 'warn', muscle: 'Back', text: `${push} pushing sets against ${pull} pulling sets a week. Add rows or pulldowns for healthy shoulders.` });
+  const patterns = {};
+  days().forEach((d) => { for (const id of d.lifts) patterns[SLOT_PATTERN[id]] = (patterns[SLOT_PATTERN[id]] || 0) + 1; });
+  for (const p of ['squat', 'hinge', 'horizontal press', 'overhead press']) {
+    if (patterns[p] === 1) out.push({ level: 'info', src: SRC.workbook, text: `Only one ${p} lift this week. SBS's templates train each pattern twice: the main lift on one day, an auxiliary on another.` });
   }
   const ubDays = dayExtras().slice(0, days().length).filter((x) => x.upperBack).length;
-  if (ubDays < 2) out.push({ level: 'warn', text: `Upper back on ${ubDays === 0 ? 'no days' : 'one day'}. SBS suggests a row or pull-up on 2 or 3 days a week.` });
-  for (const m of ['Core', 'Calves']) {
-    if (!tally[m].exercises) out.push({ level: 'info', muscle: m, text: `No ${m.toLowerCase()} work. Optional, but easy to add.` });
-  }
+  if (ubDays < 2) out.push({ level: 'warn', src: SRC.upperBack, text: `Upper back on ${ubDays === 0 ? 'no days' : 'one day'}. SBS suggests a row or pull-up on 2 or 3 days a week.` });
   return out;
 }
 
@@ -3568,39 +3594,39 @@ function addSuggested(name, muscle) {
 }
 
 function balanceCard() {
-  const card = settingsCard('Weekly balance');
+  const card = settingsCard('Weekly sets per muscle');
   const tally = muscleBalance();
-  const max = Math.max(1, ...Object.values(tally).map((t) => t.exercises));
+  const max = Math.max(20, ...Object.values(tally).map((t) => t.sets));
   const grid = el('div', 'balance');
   for (const m of MUSCLES) {
     const t = tally[m];
-    const tone = t.exercises < MUSCLE_TARGET[m] ? ' low' : t.exercises ? ' ok' : ' none';
+    const tracked = VOLUME_MUSCLES.includes(m);
+    const tone = !tracked ? (t.sets ? ' neutral' : ' none') : t.sets < 10 ? ' low' : t.sets > 20 ? ' high' : ' ok';
     const row = el('div', `balance-row${tone}`);
     row.innerHTML = `<span class="balance-name">${esc(m)}</span>`
-      + `<span class="balance-bar"><i style="width:${(t.exercises / max) * 100}%"></i></span>`
-      + `<b>${t.exercises}×</b><small>${t.sets} sets</small>`;
+      + `<span class="balance-bar"><i style="width:${Math.min(100, (t.sets / max) * 100)}%"></i><u style="left:${(10 / max) * 100}%"></u><u style="left:${(20 / max) * 100}%"></u></span>`
+      + `<b>${fmtNum(t.sets)}</b><small>${t.days ? `${t.days} day${t.days === 1 ? '' : 's'}` : '—'}</small>`;
     grid.appendChild(row);
   }
   card.appendChild(grid);
-  card.appendChild(el('div', 'card-note', 'Exercises and sets per week that hit each muscle group. '
-    + 'Yellow is below a sensible minimum.'));
+  card.appendChild(el('div', 'card-note', 'Sets a week. Helpers count half: a row is half a set for biceps. '
+    + 'The marks are 10 and 20 sets: SBS calls under 10 low, 10 to 20 moderate and over 20 high, and finds more tends to grow more. '
+    + 'Core and calves are counted but not flagged.'));
   const advice = weekAdvice();
-  if (advice.length) {
-    const box = el('div', 'advice');
-    for (const a of advice) {
-      const item = el('div', `advice-item ${a.level}`);
-      item.appendChild(el('span', null, a.text));
-      if (a.muscle && SUGGEST[a.muscle]) {
-        const chips = el('div', 'chip-row wrap');
-        for (const name of SUGGEST[a.muscle]) chips.appendChild(btn('chip-btn', `+ ${name}`, () => addSuggested(name, a.muscle)));
-        item.appendChild(chips);
-      }
-      box.appendChild(item);
+  const box = el('div', 'advice');
+  for (const a of advice) {
+    const item = el('div', `advice-item ${a.level}`);
+    item.appendChild(el('span', null, a.text));
+    if (a.src) item.appendChild(el('small', 'advice-src', `Source: ${a.src}`));
+    if (a.muscle && SUGGEST[a.muscle]) {
+      const chips = el('div', 'chip-row wrap');
+      for (const name of SUGGEST[a.muscle]) chips.appendChild(btn('chip-btn', `+ ${name}`, () => addSuggested(name, a.muscle)));
+      item.appendChild(chips);
     }
-    card.appendChild(box);
-  } else {
-    card.appendChild(el('div', 'advice-item good', 'Every muscle group gets enough work, and pushing and pulling are in balance.'));
+    box.appendChild(item);
   }
+  if (!advice.some((a) => a.level === 'warn')) box.appendChild(el('div', 'advice-item good', 'Every main muscle group gets at least moderate weekly volume, and the days follow SBS\'s patterns.'));
+  card.appendChild(box);
   return card;
 }
 
@@ -3700,7 +3726,11 @@ function arrangeCard(title) {
       group.appendChild(row);
     });
     group.appendChild(btn('plan-add', `+ Add accessory to ${d.name}`, () => openPlanAccessorySheet(i, -1)));
-    for (const w of warnings) group.appendChild(el('div', `day-warn ${w.level}`, w.text));
+    for (const w of warnings) {
+      const box = el('div', `day-warn ${w.level}`, w.text);
+      if (w.src) box.appendChild(el('small', 'advice-src', `Source: ${w.src}`));
+      group.appendChild(box);
+    }
     card.appendChild(group);
   });
   enableDrag(card, (key, toDay) => {
@@ -4117,7 +4147,7 @@ function renderSettings(root) {
 
   const lifts = settingsCard('Program');
   const tally = muscleBalance();
-  const top = MUSCLES.filter((m) => tally[m].exercises).map((m) => `${tally[m].exercises}× ${m.toLowerCase()}`).slice(0, 4).join(', ');
+  const top = VOLUME_MUSCLES.map((m) => `${m.toLowerCase()} ${fmtNum(tally[m].sets)}`).slice(0, 4).join(' · ') + ' sets a week';
   const open = btn('list-row', null, () => { view = 'plan'; render(); window.scrollTo(0, 0); });
   open.innerHTML = `<span class="grow"><b>Lifts, maxes and accessories</b><span>${esc(top || 'Plan each training day')}</span></span><span class="list-chev">${ICONS.next}</span>`;
   lifts.appendChild(open);
