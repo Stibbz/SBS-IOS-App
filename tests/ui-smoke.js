@@ -146,6 +146,19 @@ const ok = (cond, label) => {
   }), 'A fourth accessory on a day is refused');
   ok(await page.evaluate(() => E.ALL_SLOTS.every((s) => E.ALTERNATIVES[s.id].includes(s.defaultName))), 'Every default is on its slot list');
 
+  // Program choice: RTF takes its own workbook's tables and names
+  ok(await page.evaluate(() => {
+    const before = state.config.program;
+    chooseProgram('rtf');
+    state.config.lifts.squat.startTm = 100; invalidateTm();
+    const plan = liftPlan('squat', 1);
+    const good = state.config.lifts.deadlift.name === 'Deadlift' && plan.sets.length === 5 && plan.normalReps === 5 && plan.repOutTarget === 10;
+    chooseProgram(before || 'hypertrophy');
+    return good;
+  }), 'RTF uses its own sets, rep targets and default lifts');
+  ok(await page.evaluate(() => { applyFrequency('lf3x'); const r = !!dropProblem('lift:squat', 1) && dayWarnings(0).every((w) => w.level !== 'warn'); applyFrequency('3x'); return r; }),
+    'Lower frequency keeps lifts on the workbook days without flagging its pairings');
+
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
   await browser.close();
   process.exit(failures ? 1 : 0);

@@ -1,9 +1,11 @@
 /* ============================================================================
-   SBS Hypertrophy Template - calculation engine
+   SBS programs - calculation engine
    ----------------------------------------------------------------------------
-   A faithful port of the logic in "SBS Hypertrophy Template.xlsx"
-   (Stronger By Science / Greg Nuckols). Every table and coefficient below was
-   read out of that workbook rather than reconstructed from memory:
+   A faithful port of the Stronger By Science (Greg Nuckols) program workbooks:
+   "SBS Hypertrophy Template.xlsx" and "SBS Strength Program reps to
+   failure.xlsx" so far, each in PROGRAMS below, plus the LF day sheets. Every
+   table and coefficient was read out of the workbooks rather than
+   reconstructed from memory. Cell references (the same layout in each file):
 
      Quick Setup!A2            -> rounding increment
      Quick Setup!C60:W69       -> weekly intensity, main lifts and auxiliaries
@@ -32,23 +34,68 @@ function mround(value, multiple) {
 }
 
 /* --------------------------------------------------------------------------
-   Weekly intensity
-   Quick Setup row 60 (main lifts). The program is 21 weeks = three 7-week
-   blocks. Within a block, weeks 1-6 run two ascending 3-week waves and week 7
-   is a deload at 60%. Each block starts 2.5 percentage points above the last.
+   Programs
+   Each SBS program is its own workbook with its own tables. A program here
+   carries those tables, each with the cell it was read from. The workbooks
+   share their layout, so the cell references are the same in each file:
 
-     block 1: .700 .725 .750 | .725 .750 .775 | deload .60
-     block 2: .725 .750 .775 | .750 .775 .800 | deload .60
-     block 3: .750 .775 .800 | .775 .800 .825 | deload .60
+     Quick Setup!C60:W60   weekly intensity, main lifts (weeks 1-21)
+     Quick Setup!C64:W64   weekly intensity, auxiliaries
+     Quick Setup!C32:W32   normal-set reps, by intensity (C31:W31 = 50%..100%)
+     Quick Setup!C46:W46   last-set rep target, by intensity (C45:W45)
+     Quick Setup!H6:H15    sets per lift
+     Quick Setup!C5:C16    default exercise in each slot
 
-   Auxiliary lifts run 5 percentage points lower (Quick Setup row 64:
-   "=C60-0.05").
+   All 21-week programs deload in weeks 7, 14 and 21.
    -------------------------------------------------------------------------- */
-const INTENSITY_WAVE = [0.700, 0.725, 0.750, 0.725, 0.750, 0.775];
-const DELOAD_INTENSITY = 0.60;
 const BLOCK_WEEKS = 7;
-const AUX_INTENSITY_OFFSET = 0.05;
 const TOTAL_WEEKS = 21;
+const REP_TABLE_INTENSITIES = [
+  0.500, 0.525, 0.550, 0.575, 0.600, 0.625, 0.650, 0.675, 0.700, 0.725, 0.750,
+  0.775, 0.800, 0.825, 0.850, 0.875, 0.900, 0.925, 0.950, 0.975, 1.000
+];
+const repTable = (reps) => Object.fromEntries(REP_TABLE_INTENSITIES.map((k, i) => [k, reps[i]]));
+
+const PROGRAMS = {
+  /* "SBS Hypertrophy Template.xlsx" (and its LF twin, identical but for the
+     day sheets). Auxiliaries run 5 points lower: C64 is "=C60-0.05".
+     Normal-set reps C32:W32 are "=mround(lastSet*0.8,1)" except J32 (67.5%),
+     hard-coded 11 where the formula gives 10. Written out literally. */
+  hypertrophy: {
+    id: 'hypertrophy',
+    sets: 4, // H6:H15
+    mainIntensity: [0.700, 0.725, 0.750, 0.725, 0.750, 0.775, 0.600, 0.725, 0.750, 0.775, 0.750, 0.775, 0.800, 0.600, 0.750, 0.775, 0.800, 0.775, 0.800, 0.825, 0.600],
+    auxIntensity: [0.650, 0.675, 0.700, 0.675, 0.700, 0.725, 0.550, 0.675, 0.700, 0.725, 0.700, 0.725, 0.750, 0.550, 0.700, 0.725, 0.750, 0.725, 0.750, 0.775, 0.550],
+    normalReps: repTable([20, 18, 17, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 2, 2, 1, 1]),
+    lastReps: repTable([25, 23, 21, 19, 18, 16, 15, 13, 12, 11, 10, 9, 8, 6, 5, 4, 3, 2, 2, 1, 1]),
+    defaults: {
+      squat: 'Squat', bench: 'Bench Press', deadlift: 'Block Pulls', ohp: 'OHP',
+      squatAux1: 'Leg Press', squatAux2: 'Hack Squat', benchAux1: 'Incline Press',
+      benchAux2: 'DB Bench', deadliftAux: 'Romanian Deadlift', ohpAux: 'DB OHP'
+    }
+  },
+  /* "SBS Strength Program reps to failure.xlsx" (and LF). Auxiliaries run 10
+     points lower (LF file: C64 "=C60-0.1"); its deloads drop them to 50%. */
+  rtf: {
+    id: 'rtf',
+    sets: 5, // H6:H15
+    mainIntensity: [0.700, 0.750, 0.800, 0.725, 0.775, 0.825, 0.600, 0.750, 0.800, 0.850, 0.775, 0.825, 0.875, 0.600, 0.800, 0.850, 0.900, 0.850, 0.900, 0.950, 0.600],
+    auxIntensity: [0.600, 0.650, 0.700, 0.625, 0.675, 0.725, 0.500, 0.650, 0.700, 0.750, 0.675, 0.725, 0.775, 0.500, 0.700, 0.750, 0.800, 0.750, 0.800, 0.850, 0.500],
+    normalReps: repTable([8, 8, 8, 8, 7, 7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1, 1, 1, 1]),
+    lastReps: repTable([18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1, 1, 1]),
+    defaults: {
+      squat: 'Squat', bench: 'Bench Press', deadlift: 'Deadlift', ohp: 'OHP',
+      squatAux1: 'Front Squat', squatAux2: 'Paused Squat', benchAux1: 'Close Grip Bench',
+      benchAux2: 'Incline Press', deadliftAux: 'Sumo Deadlift', ohpAux: 'Push Press'
+    }
+  }
+};
+
+/* The program the app is running. Every function below takes an optional
+   program id and otherwise uses this one. */
+let activeProgram = 'hypertrophy';
+function setProgram(id) { if (PROGRAMS[id]) activeProgram = id; return activeProgram; }
+const programOf = (id) => PROGRAMS[id || activeProgram] || PROGRAMS.hypertrophy;
 
 function isDeloadWeek(week) {
   return week % BLOCK_WEEKS === 0; // weeks 7, 14, 21
@@ -57,50 +104,21 @@ function isDeloadWeek(week) {
 /**
  * Intensity (fraction of training max) for a given week.
  * @param {number} week 1-based week number.
- * @param {boolean} isAuxiliary Auxiliary lifts sit 5 points lower.
+ * @param {boolean} isAuxiliary Auxiliaries have their own row.
+ * @param {string} [programId]
  */
-function intensityForWeek(week, isAuxiliary) {
-  const block = Math.floor((week - 1) / BLOCK_WEEKS);
-  const position = (week - 1) % BLOCK_WEEKS;
-  const base = position === BLOCK_WEEKS - 1
-    ? DELOAD_INTENSITY
-    : INTENSITY_WAVE[position] + 0.025 * block;
-  const intensity = base - (isAuxiliary ? AUX_INTENSITY_OFFSET : 0);
+function intensityForWeek(week, isAuxiliary, programId) {
+  const p = programOf(programId);
+  const row = isAuxiliary ? p.auxIntensity : p.mainIntensity;
+  const i = Math.min(Math.max(1, week), TOTAL_WEEKS) - 1;
   // Guard against float drift so the rep-target lookup keys match exactly.
-  return Math.round(intensity * 1000) / 1000;
+  return Math.round(row[i] * 1000) / 1000;
 }
-
-/* --------------------------------------------------------------------------
-   Rep targets
-   Both tables are keyed by intensity in 2.5-point steps from 50% to 100%.
-
-   LAST_SET_REPS is Quick Setup row 46 verbatim - the number of reps the final
-   set to failure is expected to produce.
-
-   NORMAL_SET_REPS is Quick Setup row 32, which is "=mround(lastSet*0.8, 1)"
-   for every column except the 67.5% column, where the workbook hard-codes 11
-   (the formula would have produced 10). The table is written out literally so
-   the app matches the spreadsheet cell for cell instead of re-deriving it.
-   -------------------------------------------------------------------------- */
-const LAST_SET_REPS = {
-  0.500: 25, 0.525: 23, 0.550: 21, 0.575: 19, 0.600: 18, 0.625: 16,
-  0.650: 15, 0.675: 13, 0.700: 12, 0.725: 11, 0.750: 10, 0.775: 9,
-  0.800: 8, 0.825: 6, 0.850: 5, 0.875: 4, 0.900: 3, 0.925: 2,
-  0.950: 2, 0.975: 1, 1.000: 1
-};
-
-const NORMAL_SET_REPS = {
-  0.500: 20, 0.525: 18, 0.550: 17, 0.575: 15, 0.600: 14, 0.625: 13,
-  0.650: 12, 0.675: 11, 0.700: 10, 0.725: 9, 0.750: 8, 0.775: 7,
-  0.800: 6, 0.825: 5, 0.850: 4, 0.875: 3, 0.900: 2, 0.925: 2,
-  0.950: 2, 0.975: 1, 1.000: 1
-};
 
 function lookupRepTable(table, intensity) {
   const key = Math.round(intensity * 1000) / 1000;
   if (key in table) return table[key];
-  // Intensity outside the tabulated range (only reachable if a user edits
-  // intensities): fall back to the nearest tabulated column.
+  // Intensity outside the tabulated range: fall back to the nearest column.
   const keys = Object.keys(table).map(Number);
   let nearest = keys[0];
   for (const k of keys) {
@@ -109,8 +127,8 @@ function lookupRepTable(table, intensity) {
   return table[nearest];
 }
 
-const normalSetReps = (intensity) => lookupRepTable(NORMAL_SET_REPS, intensity);
-const lastSetReps = (intensity) => lookupRepTable(LAST_SET_REPS, intensity);
+const normalSetReps = (intensity, programId) => lookupRepTable(programOf(programId).normalReps, intensity);
+const lastSetReps = (intensity, programId) => lookupRepTable(programOf(programId).lastReps, intensity);
 
 /* --------------------------------------------------------------------------
    Training-max autoregulation
@@ -180,11 +198,13 @@ const UPPER_BACK_OPTIONS = [
  * Incline Press in both the bench and OHP lists: the slot, not the name,
  * decides the pattern.
  */
-const SQUAT_ALTS = [ // Quick Setup C11:C12 dropdown
+const SQUAT_ALTS = [ // Quick Setup C11:C12 dropdown (Hypertrophy workbook)
   'Front Squat', 'Paused Squat', 'High Bar Squat', 'Beltless Squat', 'Wider Stance Squat',
   'Narrower Stance Squat', 'Box Squat', 'Pin Squat', 'Half Squat', 'Good Morning',
   'Squat With Slow Eccentric', 'Leg Press', 'Hack Squat', 'Bulgarian Split Squat', 'Lunges'
 ];
+// The strength workbooks' C11:C12 dropdown stops at Leg Press.
+const STRENGTH_SQUAT_ALTS = SQUAT_ALTS.slice(0, SQUAT_ALTS.indexOf('Leg Press') + 1);
 const BENCH_ALTS = [ // Quick Setup C13:C14 dropdown
   'Close Grip Bench', 'Long Pause Bench', 'Spoto Press', 'Incline Press', 'Wider Grip Bench',
   'Board Press', 'Pin Press', 'Slingshot Bench', 'Bench With Feet Up', 'Bench With Slow Eccentric', 'DB Bench'
@@ -196,12 +216,19 @@ const DEADLIFT_ALTS = [ // Quick Setup C15 dropdown
 const OHP_ALTS = [ // Quick Setup C16 dropdown
   'Push Press', 'Behind The Neck OHP', 'Seated OHP', 'Incline Press', 'DB OHP'
 ];
-const ALTERNATIVES = {
-  squat: ['Squat', ...SQUAT_ALTS], squatAux1: SQUAT_ALTS, squatAux2: SQUAT_ALTS,
+const alternativesWith = (squatAlts) => ({
+  squat: ['Squat', ...squatAlts], squatAux1: squatAlts, squatAux2: squatAlts,
   bench: ['Bench Press', ...BENCH_ALTS], benchAux1: BENCH_ALTS, benchAux2: BENCH_ALTS,
   deadlift: ['Deadlift', 'Block Pulls', ...DEADLIFT_ALTS], deadliftAux: DEADLIFT_ALTS,
   ohp: ['OHP', ...OHP_ALTS], ohpAux: OHP_ALTS
+});
+const ALTERNATIVES_BY_PROGRAM = {
+  hypertrophy: alternativesWith(SQUAT_ALTS),
+  rtf: alternativesWith(STRENGTH_SQUAT_ALTS)
 };
+const ALTERNATIVES = ALTERNATIVES_BY_PROGRAM.hypertrophy;
+const alternativesFor = (slotId, programId) => (ALTERNATIVES_BY_PROGRAM[programId || activeProgram] || ALTERNATIVES)[slotId] || [];
+const defaultNameFor = (slotId, programId) => programOf(programId).defaults[slotId];
 
 /* Accessory rows per day: 3x!A12:A14 (and the same three under each day).
    The instructions call these the default and say to add rows only by choice. */
@@ -243,6 +270,60 @@ const SPLITS = {
   ]
 };
 
+/* Lower-frequency day templates, from the LF workbooks' 3x/4x/5xa/5xb/6x sheets
+ * (identical in the Hypertrophy, RTF and last-set RIR LF files). These group a
+ * pattern's lifts together, so they break the full-body planner rules on purpose. */
+const LF_SPLITS = {
+  'lf3x': [
+    { name: 'Day 1', lifts: ['squat',  'deadlift',  'squatAux1'] },
+    { name: 'Day 2', lifts: ['bench',  'ohp',  'benchAux1'] },
+    { name: 'Day 3', lifts: ['ohpAux',  'squatAux2',  'benchAux2',  'deadliftAux'] }
+  ],
+  'lf4x': [
+    { name: 'Day 1', lifts: ['squat',  'deadliftAux',  'squatAux2'] },
+    { name: 'Day 2', lifts: ['bench',  'ohpAux',  'benchAux2'] },
+    { name: 'Day 3', lifts: ['deadlift',  'squatAux1'] },
+    { name: 'Day 4', lifts: ['ohp',  'benchAux1'] }
+  ],
+  'lf5xa': [
+    { name: 'Day 1', lifts: ['squat',  'squatAux2'] },
+    { name: 'Day 2', lifts: ['bench',  'ohpAux',  'benchAux2'] },
+    { name: 'Day 3', lifts: ['deadlift'] },
+    { name: 'Day 4', lifts: ['ohp',  'benchAux1'] },
+    { name: 'Day 5', lifts: ['squatAux1',  'deadliftAux'] }
+  ],
+  'lf5xb': [
+    { name: 'Day 1', lifts: ['squat',  'deadliftAux'] },
+    { name: 'Day 2', lifts: ['bench',  'ohpAux'] },
+    { name: 'Day 3', lifts: ['deadlift',  'squatAux2'] },
+    { name: 'Day 4', lifts: ['ohp',  'benchAux1'] },
+    { name: 'Day 5', lifts: ['squatAux1',  'benchAux2'] }
+  ],
+  'lf6x': [
+    { name: 'Day 1', lifts: ['squat',  'squatAux2'] },
+    { name: 'Day 2', lifts: ['bench',  'benchAux1'] },
+    { name: 'Day 3', lifts: ['deadlift'] },
+    { name: 'Day 4', lifts: ['ohp'] },
+    { name: 'Day 5', lifts: ['squatAux1',  'deadliftAux'] },
+    { name: 'Day 6', lifts: ['benchAux2',  'ohpAux'] }
+  ]
+};
+
+/* Programs in the app, in the order the picker shows them. ready = its engine
+   is in and checked against the workbook. frequencies = its day sheets. */
+const FULL_BODY = ['2x', '3x', '4x', '5x', '6x'];
+const LF = ['lf3x', 'lf4x', 'lf5xa', 'lf5xb', 'lf6x'];
+const PROGRAM_LIST = [
+  { id: 'hypertrophy', ready: true, frequencies: [...FULL_BODY, ...LF] },
+  { id: 'rtf', ready: true, frequencies: [...FULL_BODY, ...LF] },
+  { id: 'rir', ready: false, frequencies: [...FULL_BODY, ...LF] },
+  { id: 'strength', ready: false, frequencies: [...FULL_BODY, ...LF] },
+  { id: 'lp', ready: false, frequencies: ['3x', '4x', '5x', '6x', ...LF] },
+  { id: 'novice', ready: false, frequencies: ['3x', '4x', '5x'] }
+];
+const isLowFrequency = (key) => String(key).startsWith('lf');
+const splitFor = (key) => SPLITS[key] || LF_SPLITS[key] || SPLITS['3x'];
+
 /* --------------------------------------------------------------------------
    1RM estimation (for the setup screen only)
    Epley, which the SBS material treats as adequate for seeding a training
@@ -280,14 +361,15 @@ function estimateOneRepMax(weight, reps) {
  */
 function prescribe(opts) {
   const {
-    trainingMax, week, isAux, sets = 4, rounding = 2.5, lastSetRir = null
+    trainingMax, week, isAux, rounding = 2.5, lastSetRir = null, program
   } = opts;
+  const sets = opts.sets || programOf(program).sets;
 
-  const intensity = intensityForWeek(week, isAux);
+  const intensity = intensityForWeek(week, isAux, program);
   const weight = mround(trainingMax * intensity, rounding);
   const deload = isDeloadWeek(week);
-  const normalReps = normalSetReps(intensity);
-  const repOutTarget = deload ? null : lastSetReps(intensity);
+  const normalReps = normalSetReps(intensity, program);
+  const repOutTarget = deload ? null : lastSetReps(intensity, program);
 
   const setList = [];
   const normalCount = deload ? sets : sets - 1;
@@ -434,6 +516,25 @@ function selfTest() {
   // ("you hit 460 ... your new training max would be 511").
   expect('single @8 of 460', Math.round(trainingMaxFromSingleAt8(460, 0.9)), 511);
 
+  // RTF workbook, 3x sheet cached values (TM 490 squat, 500 sumo, 280 incline, 420 front squat).
+  expect('RTF W1 Squat B5', mround(490 * intensityForWeek(1, false, 'rtf'), 2.5), 342.5);
+  expect('RTF W1 Squat normal reps C5', normalSetReps(intensityForWeek(1, false, 'rtf'), 'rtf'), 5);
+  expect('RTF W1 Squat rep out D5', lastSetReps(intensityForWeek(1, false, 'rtf'), 'rtf'), 10);
+  expect('RTF sets E5', PROGRAMS.rtf.sets, 5);
+  expect('RTF W1 Sumo B7', mround(500 * intensityForWeek(1, true, 'rtf'), 2.5), 300);
+  expect('RTF W1 Sumo normal reps C7', normalSetReps(intensityForWeek(1, true, 'rtf'), 'rtf'), 7);
+  expect('RTF W1 Sumo rep out D7', lastSetReps(intensityForWeek(1, true, 'rtf'), 'rtf'), 14);
+  expect('RTF W1 Incline B9', mround(280 * intensityForWeek(1, true, 'rtf'), 2.5), 167.5);
+  expect('RTF W2 Squat I5', mround(490 * intensityForWeek(2, false, 'rtf'), 2.5), 367.5);
+  expect('RTF W2 Squat reps J5', normalSetReps(intensityForWeek(2, false, 'rtf'), 'rtf'), 4);
+  expect('RTF W2 Squat rep out K5', lastSetReps(intensityForWeek(2, false, 'rtf'), 'rtf'), 8);
+  expect('RTF W3 Squat P5', mround(490 * intensityForWeek(3, false, 'rtf'), 2.5), 392.5);
+  expect('RTF W20 main intensity V60', intensityForWeek(20, false, 'rtf'), 0.95);
+  expect('RTF W7 aux deload I64', intensityForWeek(7, true, 'rtf'), 0.5);
+  expect('RTF squat aux list ends at Leg Press (C11)', alternativesFor('squatAux1', 'rtf').length, 12);
+  expect('RTF prescribe: 4 normal + 1 rep out', prescribe({ trainingMax: 490, week: 1, isAux: false, program: 'rtf' }).sets.length, 5);
+  expect('LF 3x Day 1 has squat and deadlift (LF 3x sheet)', splitFor('lf3x')[0].lifts.join() === 'squat,deadlift,squatAux1' ? 1 : 0, 1);
+
   if (failures.length) {
     console.error('[SBS engine] self-test failures:\n' + failures.join('\n'));
   }
@@ -461,6 +562,14 @@ const SBSEngine = {
   ALTERNATIVES,
   ACCESSORY_SLOTS_PER_DAY,
   SPLITS,
+  LF_SPLITS,
+  splitFor,
+  isLowFrequency,
+  PROGRAMS,
+  PROGRAM_LIST,
+  setProgram,
+  alternativesFor,
+  defaultNameFor,
   TM_ADJUSTMENTS,
   TOTAL_WEEKS,
   BLOCK_WEEKS
