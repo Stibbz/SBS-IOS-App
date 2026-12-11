@@ -22,7 +22,7 @@ jobs:
       - name: Syntax check
         run: for f in SBS-PWA/*.js server/*.js; do node --check "$f"; done
 
-      - name: Engine self-test (234 assertions: 197 against the spreadsheet)
+      - name: Engine self-test (234 assertions, 197 against the spreadsheet)
         run: |
           out=$(node -e "require('./SBS-PWA/engine.js').selfTest().forEach(f => console.log(f))")
           if [ -n "$out" ]; then echo "$out"; exit 1; fi
