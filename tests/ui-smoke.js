@@ -159,6 +159,24 @@ const ok = (cond, label) => {
   ok(await page.evaluate(() => { applyFrequency('lf3x'); const r = !!dropProblem('lift:squat', 1) && dayWarnings(0).every((w) => w.level !== 'warn'); applyFrequency('3x'); return r; }),
     'Lower frequency keeps lifts on the workbook days without flagging its pairings');
 
+  // Last-set RIR: the rated RIR moves the max; a finished workout with sets missing lowers it
+  ok(await page.evaluate(() => {
+    const before = programId();
+    chooseProgram('rir');
+    const saved = state.sessions; state.sessions = {};
+    state.config.lifts.squat.startTm = 100; invalidateTm();
+    const d = dayIndexFor('squat');
+    const sess = ensureSession(1, d);
+    const plan = liftPlan('squat', 1);
+    sess.lifts.squat = { sets: plan.sets.map((x) => ({ weight: x.weight, reps: x.targetReps, done: true, at: 1 })) };
+    sess.lifts.squat.sets[4].rir = 5; invalidateTm();
+    const up = Math.abs(trainingMax('squat', 2) - 101) < 1e-9;
+    delete sess.lifts.squat.sets[4].rir; sess.lifts.squat.sets.splice(3); sess.finishedAt = 2; invalidateTm();
+    const down = Math.abs(trainingMax('squat', 2) - 95) < 1e-9;
+    state.sessions = saved; chooseProgram(before); invalidateTm();
+    return up && down && plan.rirTarget === 3 && plan.sets.length === 5;
+  }), 'Last-set RIR: +1% for 2 above target, -5% for two sets missing');
+
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
   await browser.close();
   process.exit(failures ? 1 : 0);
