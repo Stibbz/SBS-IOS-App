@@ -3491,28 +3491,63 @@ function openNoteSheet(week, dayIndex, liftId) {
 function openEstimator() {
   let weight = state.profile.units === 'kg' ? 60 : 135;
   let reps = 5;
+  const step = Number(state.profile.rounding) || 2.5;
+  const big = state.profile.units === 'kg' ? 10 : 20;
   openSheet('Estimate a max', (panel) => {
     panel.appendChild(el('div', 'sheet-lead', 'Enter a set you have actually done. This uses the Epley estimate; SBS advises rounding down.'));
     const wBox = el('div', 'editor-box');
     wBox.appendChild(el('div', 'eyebrow', 'Weight'));
-    wBox.appendChild(stepper(weight, {
-      step: Number(state.profile.rounding) || 2.5, min: 0,
-      fmt: (v) => `${fmtNum(v)} ${state.profile.units}`,
-      onChange: (v) => { weight = v; recalc(); }
-    }));
+    const wSlot = el('div');
+    const drawWeight = () => {
+      wSlot.innerHTML = '';
+      wSlot.appendChild(stepper(weight, {
+        step, min: 0,
+        fmt: (v) => `${fmtNum(v)} ${state.profile.units}`,
+        onChange: (v) => { weight = v; recalc(); }
+      }));
+    };
+    drawWeight();
+    wBox.appendChild(wSlot);
+    // Big jumps, so a heavy set is a few taps rather than thirty.
+    const jumps = el('div', 'chip-row');
+    for (const d of [-big, big, big * 2]) {
+      jumps.appendChild(btn('chip-btn', `${d > 0 ? '+' : '−'}${fmtNum(Math.abs(d))}`, () => {
+        weight = Math.max(0, weight + d);
+        drawWeight();
+        recalc();
+      }));
+    }
+    wBox.appendChild(jumps);
     wBox.appendChild(el('div', 'eyebrow', 'Reps'));
     wBox.appendChild(stepper(reps, { step: 1, min: 1, max: 20, onChange: (v) => { reps = v; recalc(); } }));
     panel.appendChild(wBox);
     const out = el('div', 'notice info');
     panel.appendChild(out);
+    let tm = 0;
     function recalc() {
       const est = E.estimateOneRepMax(weight, reps);
+      tm = est ? E.mround(est * 0.9, state.profile.rounding) : 0;
       out.innerHTML = est
         ? `Estimated 1RM <b>${fmtWeight(E.mround(est, state.profile.rounding))}</b><br>`
-          + `Conservative starting TM <b>${fmtWeight(E.mround(est * 0.9, state.profile.rounding))}</b>`
+          + `Conservative starting TM <b>${fmtWeight(tm)}</b>`
         : 'Set a weight and reps.';
     }
     recalc();
+    panel.appendChild(btn('btn primary block', 'Use as a starting max…', () => {
+      if (!tm) return;
+      const items = E.ALL_SLOTS.map((slot) => ({
+        value: slot.id,
+        label: state.config.lifts[slot.id]?.name || slot.defaultName,
+        sub: Number(state.config.lifts[slot.id]?.startTm) > 0 ? `now ${fmtWeight(state.config.lifts[slot.id].startTm)}` : 'not set'
+      }));
+      const value = tm;
+      pickerSheet(`Starting max ${fmtWeight(value)} for`, items, null, (id) => {
+        state.config.lifts[id].startTm = value;
+        invalidateTm();
+        save();
+        render();
+      }, 'Week 1 max. Every later week re-flows from it and your logged last sets.');
+    }));
   });
 }
 
