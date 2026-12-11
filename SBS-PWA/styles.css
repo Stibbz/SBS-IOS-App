@@ -408,6 +408,9 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .avatar.big { width: 64px; height: 64px; }
 .avatar.big::before { inset: 4px; background: color-mix(in srgb, var(--c) 16%, var(--bg)); }
 .avatar.big span { font-size: 1.3rem; }
+.avatar .glyph { position: relative; width: 26px; height: 26px; color: var(--c); }
+.avatar.big .glyph { width: 36px; height: 36px; }
+.avatar.small .glyph { width: 20px; height: 20px; }
 .avatar.ghost { background: var(--raised); color: var(--ink-dim); }
 .avatar.ghost::before { display: none; }
 .avatar.ghost svg { width: 18px; height: 18px; position: relative; }
@@ -1154,6 +1157,8 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .nv-kind.on { color: var(--purple); }
 .nv-impl { order: 4; flex-basis: 100%; text-align: left; font-size: 0.8rem; color: var(--ink-dim); padding: 2px 0; }
 .nv-impl:active { color: var(--ink); }
+.nv-impl:has(.impl-glyph) { display: flex; align-items: center; gap: 6px; }
+.nv-impl .impl-glyph { width: 15px; height: 15px; flex: none; }
 .plan-lift:not(.nv) { flex-wrap: wrap; row-gap: 2px; }
 .plan-lift .grip { color: var(--ink-faint); display: inline-grid; width: 16px; margin-left: -2px; }
 .plan-lift .grip svg { width: 16px; height: 16px; }

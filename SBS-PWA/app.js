@@ -972,13 +972,50 @@ function initials(name) {
   return clash ? String(name).trim().slice(0, 2).toUpperCase() : mine;
 }
 
-function avatar(name, color, pct, size) {
+/* What each implement looks like in an avatar: the thing in your hands, so a
+   list of exercises reads as bar, dumbbells, stack or cable before the names
+   do. Drawn on a 24 grid in the lift's own colour. */
+const IMPLEMENT_GLYPH = {
+  barbell: '<path d="M1.5 11h21v2h-21z"/><rect x="4" y="6" width="2.6" height="12" rx="1"/><rect x="7.2" y="8" width="2" height="8" rx="0.8"/>'
+    + '<rect x="17.4" y="6" width="2.6" height="12" rx="1"/><rect x="14.8" y="8" width="2" height="8" rx="0.8"/>',
+  dumbbell: '<rect x="8" y="10.8" width="8" height="2.4" rx="1.2"/><rect x="2.5" y="6.5" width="5" height="11" rx="1.8"/>'
+    + '<rect x="16.5" y="6.5" width="5" height="11" rx="1.8"/><rect x="7" y="9" width="1.6" height="6" rx="0.6"/><rect x="15.4" y="9" width="1.6" height="6" rx="0.6"/>',
+  machine: '<rect x="11" y="1.5" width="2" height="21" rx="1" opacity="0.45"/>'
+    + '<rect x="5" y="3" width="14" height="3.2" rx="1"/><rect x="5" y="7.4" width="14" height="3.2" rx="1"/><rect x="5" y="11.8" width="14" height="3.2" rx="1"/>'
+    + '<rect x="5" y="16.2" width="14" height="3.2" rx="1" opacity="0.35"/><rect x="5" y="20.6" width="14" height="2" rx="1" opacity="0.35"/>'
+    + '<circle cx="21" cy="13.4" r="1.7"/>',
+  cable: '<circle cx="12" cy="5" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="5" r="1"/>'
+    + '<path d="M12 8.4V15" stroke="currentColor" stroke-width="1.6"/>'
+    + '<path d="M7.5 15.5h9l-1.6 5.5H9.1Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  bodyweight: '<circle cx="12" cy="4.2" r="2.6"/>'
+    + '<path d="M12 8v7.5M5.5 10.6 12 9l6.5 1.6M12 15.5l-3.6 6.2M12 15.5l3.6 6.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
+};
+
+/** How a free exercise (upper back, accessory) is loaded, guessed from its name. */
+const freeImplement = (name) => E.implementFromName(name, false);
+
+/**
+ * A lift's avatar: a ring that fills as sets are done, around a drawing of
+ * what the lift is loaded with. Without an implement (an upper back slot not
+ * picked yet) it falls back to the name's initials.
+ */
+function avatar(name, color, pct, size, implement) {
   const a = el('span', `avatar c-${color}${size ? ` ${size}` : ''}`);
   a.style.setProperty('--p', String(Math.max(0, Math.min(1, pct || 0))));
-  a.appendChild(el('span', null, initials(name)));
+  const glyph = implement && IMPLEMENT_GLYPH[implement];
+  if (glyph) {
+    a.classList.add('has-glyph');
+    a.dataset.implement = implement;
+    a.insertAdjacentHTML('beforeend', `<svg class="glyph" viewBox="0 0 24 24" fill="currentColor">${glyph}</svg>`);
+  } else {
+    a.appendChild(el('span', null, initials(name)));
+  }
   a.setAttribute('aria-hidden', 'true');
   return a;
 }
+
+/** The implement for an exercise item on the workout and history pages. */
+const itemImplement = (it) => (it.liftId ? implementOf(it.liftId) : it.optional ? null : freeImplement(it.name));
 
 /**
  * Copy the plan's upper back and accessories into a workout. Runs when the
@@ -1208,7 +1245,7 @@ function exerciseCard(week, it, open) {
     render();
   });
   head.setAttribute('aria-expanded', String(open));
-  head.appendChild(avatar(it.optional ? 'Upper back' : it.name, it.color, it.total ? it.done / it.total : 0));
+  head.appendChild(avatar(it.optional ? 'Upper back' : it.name, it.color, it.total ? it.done / it.total : 0, null, itemImplement(it)));
   const text = el('span', 'grow');
   text.innerHTML = `<b>${esc(it.optional ? 'Upper back' : it.name)}</b><span>${esc(itemSub(week, it))}</span>`;
   head.appendChild(text);
@@ -1422,7 +1459,7 @@ function renderExercisePage(root) {
   root.appendChild(bar);
 
   const hero = el('div', 'ex-hero');
-  hero.appendChild(avatar(it.name, it.color, it.total ? it.done / it.total : 0, 'big'));
+  hero.appendChild(avatar(it.name, it.color, it.total ? it.done / it.total : 0, 'big', itemImplement(it)));
   const title = el('div', 'ex-hero-text');
   title.appendChild(el('h1', null, it.optional ? 'Upper back' : it.name));
   root.appendChild(hero);
@@ -2161,6 +2198,9 @@ function freeSetList(week, it) {
   const holder = it.holder;
   const label = holder.name || 'Accessory';
   const list = el('section', `sets-list c-${it.color}`);
+  // Accessories get the same loading drawing as program lifts, from the
+  // implement their name reads as; a bodyweight set (0) draws nothing.
+  const implement = holder.name ? freeImplement(holder.name) : null;
   let nextClaimed = false;
   holder.sets.forEach((s, i) => {
     const w = s.weight ?? s.prevWeight;
@@ -2176,6 +2216,9 @@ function freeSetList(week, it) {
         ? `last ${s.prevReps ?? '—'} × ${s.prevWeight != null ? loadText(s.prevWeight) : '—'}`
         : (holder.target ? `Aim for ${holder.target} reps` : 'No previous numbers'),
       state: st,
+      loadFor: implement && Number(w) > 0 ? Number(w) : null,
+      loadImplement: implement,
+      loadTitle: label,
       onEdit: open,
       onTick: () => {
         primeAudio();
@@ -2527,7 +2570,7 @@ function renderProgram(root) {
         activeDay = i;
         openItem(`lift:${liftId}`);
       });
-      row.appendChild(avatar(plan.liftName, LIFT_COLOR[liftId] || 'blue', 0));
+      row.appendChild(avatar(plan.liftName, LIFT_COLOR[liftId] || 'blue', 0, null, implementOf(liftId)));
       const text = el('span', 'grow');
       text.innerHTML = `<b>${esc(plan.liftName)}</b><span>${esc(planLine(plan, !!plan.novice))}${plan.novice ? '' : ` · ${Math.round(plan.intensity * 1000) / 10}%`}</span>`;
       row.appendChild(text);
@@ -2996,7 +3039,7 @@ function renderHome(root) {
     for (const liftId of day.lifts) {
       const plan = liftPlan(liftId, next.week);
       const row = el('div', 'next-row');
-      row.appendChild(avatar(plan.liftName, LIFT_COLOR[liftId] || 'blue', 0, 'small'));
+      row.appendChild(avatar(plan.liftName, LIFT_COLOR[liftId] || 'blue', 0, 'small', implementOf(liftId)));
       const text = el('span', 'grow');
       text.innerHTML = `<b>${esc(plan.liftName)}</b><span>${esc(fmtWeight(plan.weight))} · ${esc(planLine(plan))}</span>`;
       row.appendChild(text);
@@ -3235,7 +3278,7 @@ function workoutDetail(week, dayIndex, wkKey) {
     const item = el('div', `wk-ex${open ? ' open' : ''}${editing ? ' editing' : ''}`);
     const head = btn('wk-ex-head', null, () => { toggleIn(openExercises, key); if (!openExercises.has(key)) editingExercises.delete(key); render(); });
     head.setAttribute('aria-expanded', String(open));
-    head.appendChild(avatar(ex.name, ex.color, 1, 'small'));
+    head.appendChild(avatar(ex.name, ex.color, 1, 'small', itemImplement(ex)));
     const t = el('span', 'grow');
     const weights = [...new Set(done.map((x) => (Number(x.weight) === 0 ? 'BW' : fmtNum(x.weight))))];
     const summary = done.length
@@ -3348,7 +3391,7 @@ function renderSummary(root) {
     const name = state.config.lifts[liftId]?.name || liftId;
     const row = el('div', 'change-item');
     const head = el('div', 'change-item-head');
-    head.appendChild(avatar(name, LIFT_COLOR[liftId] || 'blue', 1, 'small'));
+    head.appendChild(avatar(name, LIFT_COLOR[liftId] || 'blue', 1, 'small', implementOf(liftId)));
     const text = el('span', 'grow');
     const r = repOutResult(liftId, week);
     const tmNow = trainingMax(liftId, week);
@@ -3889,7 +3932,7 @@ function renderReview(root) {
   for (const l of r.lifts) {
     const row = el('div', 'change-item');
     const head = el('div', 'change-item-head');
-    head.appendChild(avatar(l.name, LIFT_COLOR[l.id] || 'blue', 1, 'small'));
+    head.appendChild(avatar(l.name, LIFT_COLOR[l.id] || 'blue', 1, 'small', state.config.lifts[l.id] ? implementOf(l.id) : null));
     const text = el('span', 'grow');
     const endR = Math.round(l.end * 10) / 10;
     text.innerHTML = `<b>${esc(l.name)}</b><span>${esc(fmtNum(l.start))} → ${esc(fmtNum(endR))} ${esc(units)}${l.best ? ` · best e1RM ${esc(fmtNum(Math.round(l.best)))}` : ''}</span>`;
@@ -4419,6 +4462,9 @@ function implementButton(liftId) {
     }, 'Sets the smallest jump this lift is rounded to, and the loading graphic on each set. '
       + 'Change the steps themselves under Bar and plates.');
   });
+  if (IMPLEMENT_GLYPH[current]) {
+    b.insertAdjacentHTML('afterbegin', `<svg class="impl-glyph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${IMPLEMENT_GLYPH[current]}</svg>`);
+  }
   b.setAttribute('aria-label', `${lift.name}: loaded with ${E.IMPLEMENT_LABELS[current]}. Change`);
   return b;
 }
@@ -6061,7 +6107,9 @@ async function boot() {
       flushSave().then(() => store.sync()).catch(() => {});
       return;
     }
-    if (rest.active) renderRestBar();
+    // iOS drops a screen wake lock whenever the page is hidden; take it back
+    // if a rest is still running, or the phone sleeps mid-rest.
+    if (rest.active) { requestWakeLock(); renderRestBar(); }
     store.sync().then((s) => { if (s) renderSyncIndicator(); }).catch(() => {});
   });
 

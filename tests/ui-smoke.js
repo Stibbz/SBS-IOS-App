@@ -352,6 +352,19 @@ const ok = (cond, label) => {
   ok(load.barClass === 'barbell', 'A barbell lift still draws the bar');
   ok(load.cableGraphic === 'stack', 'Cables draw a stack too');
   ok(load.guessed === 'cable', 'A cable exercise is guessed from its name');
+  // Avatars draw the implement; the program page shows one per lift.
+  const glyphs = await page.evaluate(() => {
+    view = 'program'; render();
+    const seen = [...document.querySelectorAll('.avatar[data-implement]')].map((a) => a.dataset.implement);
+    const free = avatar('Hammer curls', 'teal', 0, null, freeImplement('Hammer curls')).dataset.implement;
+    const blank = avatar('Upper back', 'purple', 0, null, null);
+    view = 'home'; render();
+    return { seen, free, blankText: blank.textContent, blankGlyph: !!blank.querySelector('svg') };
+  });
+  ok(glyphs.seen.includes('dumbbell') && glyphs.seen.includes('machine') && glyphs.seen.includes('barbell'),
+    'Program avatars draw bar, dumbbell and stack');
+  ok(glyphs.free === 'dumbbell', 'An accessory avatar is guessed from its name');
+  ok(glyphs.blankText === 'UB' && !glyphs.blankGlyph, 'An unpicked slot keeps its initials');
   // The stack sheet marks the pin and warns when the weight is between plates.
   await page.evaluate(() => openLoadSheet(47, 'machine', 'Test lift'));
   await page.waitForTimeout(250);
