@@ -8,7 +8,6 @@
 
 const E = window.SBSEngine;
 const H = window.SBSHrm;
-const STORE_KEY = 'sbs.hypertrophy.v1';
 
 /* ==========================================================================
    State
@@ -1152,7 +1151,7 @@ function previousSet(liftId, week, index) {
  * rep target, or the reps done), the big line is reps × weight, and the bar
  * on the right shows how to load it. Tapping the text opens the editor.
  */
-function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, platesFor }) {
+function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, platesFor, plateTitle }) {
   const row = el('div', 'set');
   if (st) row.classList.add(`is-${st}`);
   if (repOut) row.classList.add('is-repout');
@@ -1169,7 +1168,14 @@ function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, p
   body.setAttribute('aria-label', `${label}: ${reps.text} reps at ${weight} ${state.profile.units}. Edit`);
   row.appendChild(body);
 
-  if (platesFor != null) row.appendChild(barbellGraphic(platesFor));
+  if (platesFor != null) {
+    // The bar opens the plate breakdown, which also warns when your plates
+    // cannot make the weight.
+    const bar = btn('barbell-btn', null, () => openPlateSheet(platesFor, plateTitle || label));
+    bar.appendChild(barbellGraphic(platesFor));
+    bar.setAttribute('aria-label', `Plates for ${fmtNum(platesFor)} ${state.profile.units}`);
+    row.appendChild(bar);
+  }
   return row;
 }
 
@@ -1196,6 +1202,7 @@ function liftSetRow(o, claim) {
     state: st,
     repOut: isRepOut,
     platesFor: weight,
+    plateTitle: plan.liftName,
     onEdit: () => openLiftSetSheet(o),
     onTick: () => {
       primeAudio();
@@ -1214,23 +1221,25 @@ function liftSetRow(o, claim) {
   });
 }
 
+/** Competition colours by plate size, and a drawing height. Pounds map to the nearest kg plate. */
+function plateStyle(p) {
+  const k = state.profile.units === 'kg' ? p : ({ 45: 20, 35: 15, 25: 10, 10: 5, 5: 2.5, 2.5: 1.25 }[p] ?? 1.25);
+  return {
+    25: ['#e5484d', 54], 20: ['#3e7bfa', 54], 15: ['#f5c451', 48], 10: ['#45c486', 42],
+    5: ['#ececec', 32], 2.5: ['#5a5a5f', 26], 1.25: ['#b8b8bc', 22], 0.5: ['#8a8a90', 18]
+  }[k] || ['#8a8a90', 18];
+}
+
 /** Bar, collar and plates for one side, coloured by plate size. */
 function barbellGraphic(weight) {
   const wrap = el('div', 'barbell');
   wrap.setAttribute('aria-hidden', 'true');
   const res = E.platesFor(weight, state.profile.barWeight, state.profile.plates);
   const kg = state.profile.units === 'kg';
-  const style = (p) => {
-    const k = kg ? p : ({ 45: 20, 35: 15, 25: 10, 10: 5, 5: 2.5, 2.5: 1.25 }[p] ?? 1.25);
-    return {
-      25: ['#e5484d', 54], 20: ['#3e7bfa', 54], 15: ['#f5c451', 48], 10: ['#45c486', 42],
-      5: ['#ececec', 32], 2.5: ['#5a5a5f', 26], 1.25: ['#b8b8bc', 22], 0.5: ['#8a8a90', 18]
-    }[k] || ['#8a8a90', 18];
-  };
   let x = 12;
   let plates = '';
   for (const p of res.plates.slice(0, 8)) {
-    const [fill, h] = style(p);
+    const [fill, h] = plateStyle(p);
     const w = p >= (kg ? 10 : 25) ? 7 : 5;
     plates += `<rect x="${x}" y="${30 - h / 2}" width="${w}" height="${h}" rx="1.5" fill="${fill}"/>`;
     x += w + 1.5;
@@ -3317,12 +3326,22 @@ function openSheet(title, build) {
   head.appendChild(el('span', 'sheet-head-pad'));
   panel.appendChild(head);
   build(panel);
+  if (!sheet.classList.contains('open')) sheetOpener = document.activeElement;
   sheet.classList.add('open');
   document.body.classList.add('sheet-open');
+  // Screen readers and keyboards start inside the sheet, unless the sheet
+  // focuses a field of its own.
+  setTimeout(() => { if (!panel.contains(document.activeElement)) close.focus({ preventScroll: true }); }, 0);
 }
+
+let sheetOpener = null;
+
 function closeSheet() {
   $('#sheet').classList.remove('open');
   document.body.classList.remove('sheet-open');
+  // Back to where you were, if that element is still on screen.
+  if (sheetOpener && document.contains(sheetOpener)) sheetOpener.focus({ preventScroll: true });
+  sheetOpener = null;
 }
 
 /** A list of choices, one tap to pick. Replaces native selects. */
@@ -3440,6 +3459,10 @@ function openPlateSheet(weight, liftName) {
     for (const p of result.plates) {
       const plate = el('span', 'plate', fmtNum(p));
       plate.style.setProperty('--h', `${Math.max(34, Math.min(96, 30 + p * 2.6))}px`);
+      const [fill] = plateStyle(p);
+      plate.style.background = fill;
+      // Dark numbers on the light plates, light on the dark ones.
+      plate.style.color = ['#ececec', '#f5c451', '#b8b8bc', '#45c486'].includes(fill) ? 'var(--on-white)' : '#fff';
       box.appendChild(plate);
     }
     panel.appendChild(box);
