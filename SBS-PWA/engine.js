@@ -3,7 +3,8 @@
    ----------------------------------------------------------------------------
    A faithful port of the Stronger By Science (Greg Nuckols) program workbooks:
    "SBS Hypertrophy Template.xlsx", "SBS Strength Program reps to
-   failure.xlsx" and "SBS Strength Program last set RIR.xlsx" and "SBS Strength Program.xlsx" so far, each in PROGRAMS below, plus the LF day sheets. Every
+   failure.xlsx" and "SBS Strength Program last set RIR.xlsx", "SBS Strength Program.xlsx" and
+   "SBS Linear Progression.xlsx" so far, each in PROGRAMS below, plus the LF day sheets. Every
    table and coefficient was read out of the workbooks rather than
    reconstructed from memory. Cell references (the same layout in each file):
 
@@ -129,6 +130,33 @@ const PROGRAMS = {
       squatAux1: 'Front Squat', squatAux2: 'Paused Squat', benchAux1: 'Close Grip Bench',
       benchAux2: 'Incline Press', deadliftAux: 'Sumo Deadlift', ohpAux: 'Push Press'
     }
+  },
+  /* "Novice programs/SBS Linear Progression.xlsx" (and LF). Fixed sets of the
+     same reps, last set rated in RIR like the last-set RIR file, but at one
+     intensity per slot that never changes (Quick Setup C58:W70, each row
+     "=C58" across), no deload weeks, a steeper TM table and three back
+     exercises run off their own maxes. This file's Quick Setup sits higher:
+     reps C24:W24 by intensity C23:W23, RIR targets C41:W53. */
+  lp: {
+    id: 'lp',
+    style: 'lastSetRir',
+    sets: 3, // H6:H18
+    deloads: false, // week 7 (3x!AS) is an ordinary week; week 8's TM moves from it
+    uniqueNames: false, // C12 "Squat", C14 "Bench Press", C15 "Deadlift": main lifts again, lighter
+    upperBackExtras: false, // back work is the three back slots, not a per-day pick
+    backSlots: true, // Quick Setup B17:B19
+    mainIntensity: Array(21).fill(0.875), // C58:W61
+    auxIntensity: Array(21).fill(0.75), // C63:W63, C65:W70
+    slotIntensity: { squatAux1: 0.825, benchAux1: 0.825 }, // C62:W62, C64:W64
+    normalReps: repTable([20, 18, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1, 1, 1]), // C24:W24
+    rirTargets: repTable(Array(21).fill(0)), // C41:W53, every cell 0
+    rirAdjust: [-0.05, -0.02, 0, 0.01, 0.03, 0.05, 0.05, 0.05], // I6:P6
+    defaults: { // C5:C8, C11:C19
+      squat: 'Squat', bench: 'Bench Press', deadlift: 'Deadlift', ohp: 'Push Press',
+      squatAux1: 'Front Squat', squatAux2: 'Squat', benchAux1: 'Close Grip Bench',
+      benchAux2: 'Bench Press', deadliftAux: 'Deadlift', ohpAux: 'OHP',
+      back1: 'Barbell rows', back2: 'DB rows', back3: 'Pull-downs'
+    }
   }
 };
 
@@ -142,7 +170,8 @@ const programOf = (id) => PROGRAMS[id || activeProgram] || PROGRAMS.hypertrophy;
    for week 7, CP5 for week 14, and week 21), not the rep table's value. */
 const DELOAD_REPS = 5;
 
-function isDeloadWeek(week) {
+function isDeloadWeek(week, programId) {
+  if (programOf(programId).deloads === false) return false;
   return week % BLOCK_WEEKS === 0; // weeks 7, 14, 21
 }
 
@@ -151,9 +180,11 @@ function isDeloadWeek(week) {
  * @param {number} week 1-based week number.
  * @param {boolean} isAuxiliary Auxiliaries have their own row.
  * @param {string} [programId]
+ * @param {string} [liftId] For programs that set an intensity per slot.
  */
-function intensityForWeek(week, isAuxiliary, programId) {
+function intensityForWeek(week, isAuxiliary, programId, liftId) {
   const p = programOf(programId);
+  if (p.slotIntensity && liftId in p.slotIntensity) return p.slotIntensity[liftId];
   const row = isAuxiliary ? p.auxIntensity : p.mainIntensity;
   const i = Math.min(Math.max(1, week), TOTAL_WEEKS) - 1;
   // Guard against float drift so the rep-target lookup keys match exactly.
@@ -205,18 +236,40 @@ const lastSetRirTarget = (intensity, programId) => {
      RIR on target                              -> K6 (0)
      1, 2, 3, 4 above target                    -> L6:O6 (+0.5% .. +2%)
      5+ above                                   -> P6 (+3%)
-   Labels are Quick Setup I5:P5.
+   Labels are Quick Setup I5:P5. The Linear Progression file has the same
+   formula with its own, steeper I6:P6 (program.rirAdjust).
    -------------------------------------------------------------------------- */
-function lastSetRirAdjustment({ setsCompleted, setGoal, rir, rirTarget }) {
+const RIR_ADJUST = [-0.05, -0.02, 0, 0.005, 0.01, 0.015, 0.02, 0.03]; // last set RIR file, I6:P6
+function lastSetRirAdjustment({ setsCompleted, setGoal, rir, rirTarget, program }) {
+  const t = programOf(program).rirAdjust || RIR_ADJUST;
   const short = setsCompleted - setGoal;
   const out = (factor, label) => ({ factor, label });
-  if (short < -1.9) return out(-0.05, '2+ fewer sets completed');
-  if (short === -1) return out(-0.02, '1 fewer set completed');
-  if (rir == null || rir < rirTarget) return out(-0.02, 'Last set below RIR target');
+  if (short < -1.9) return out(t[0], '2+ fewer sets completed');
+  if (short === -1) return out(t[1], '1 fewer set completed');
+  if (rir == null || rir < rirTarget) return out(t[1], 'Last set below RIR target');
   const d = rir - rirTarget;
-  if (d === 0) return out(0, 'Set target completed; last at RIR target');
-  if (d > 4.1) return out(0.03, '5 above RIR target');
-  return out([0.005, 0.01, 0.015, 0.02][d - 1], `${d} above RIR target`);
+  if (d === 0) return out(t[2], 'Set target completed; last at RIR target');
+  if (d > 4.1) return out(t[7], '5 above RIR target');
+  return out(t[2 + d], `${d} above RIR target`);
+}
+
+/** The program's TM table as rows of { label, factor } (Quick Setup I5:P6, or H6:K6 for sets to RIR). */
+function tmResponseTable(programId) {
+  const p = programOf(programId);
+  if (p.style === 'setsToRir') {
+    return [
+      { label: `More than ${p.setRange.upper} sets`, factor: p.increase },
+      { label: `${p.setRange.lower}–${p.setRange.upper} sets`, factor: 0 },
+      { label: `Fewer than ${p.setRange.lower} sets`, factor: p.decrease }
+    ];
+  }
+  if (p.style === 'lastSetRir') {
+    const t = p.rirAdjust || RIR_ADJUST;
+    return ['2+ fewer sets completed', '1 fewer set, or last set below RIR target', 'All sets, last at RIR target',
+      '1 above RIR target', '2 above RIR target', '3 above RIR target', '4 above RIR target', '5+ above RIR target']
+      .map((label, i) => ({ label, factor: t[i] }));
+  }
+  return TM_ADJUSTMENTS.map(({ label, factor }) => ({ label, factor }));
 }
 
 /* --------------------------------------------------------------------------
@@ -273,6 +326,19 @@ const ALL_SLOTS = [...MAIN_SLOTS, ...AUX_SLOTS];
 const MAIN_IDS = new Set(MAIN_SLOTS.map((s) => s.id));
 const isMainLift = (liftId) => MAIN_IDS.has(liftId);
 
+/* Linear Progression's back exercises (Quick Setup B17:C19): lifts with their
+   own max, run at the auxiliary intensity. Other programs have none. */
+const BACK_SLOTS = [
+  { id: 'back1', slot: 'Back exercise 1', defaultName: 'Barbell rows' },
+  { id: 'back2', slot: 'Back exercise 2', defaultName: 'DB rows' },
+  { id: 'back3', slot: 'Back exercise 3', defaultName: 'Pull-downs' }
+];
+/** Every slot the app may hold a lift for, across all programs. */
+const EVERY_SLOT = [...ALL_SLOTS, ...BACK_SLOTS];
+/** The slots of one program, in its Quick Setup order. */
+const allSlots = (programId) => (programOf(programId).backSlots ? EVERY_SLOT : ALL_SLOTS);
+const auxSlots = (programId) => allSlots(programId).filter((s) => !MAIN_IDS.has(s.id));
+
 /* Upper-back dropdown options, Quick Setup B19:B26. */
 const UPPER_BACK_OPTIONS = [
   'Barbell rows', 'DB rows', 'Chest supported rows', 'T-bar rows',
@@ -311,11 +377,26 @@ const alternativesWith = (squatAlts) => ({
   deadlift: ['Deadlift', 'Block Pulls', ...DEADLIFT_ALTS], deadliftAux: DEADLIFT_ALTS,
   ohp: ['OHP', ...OHP_ALTS], ohpAux: OHP_ALTS
 });
+/* Linear Progression's dropdowns (its Quick Setup C11:C19) add the main lift
+   itself to each auxiliary list, and the back slots take the B78:B85 list,
+   the same eight as UPPER_BACK_OPTIONS. */
+const LP_ALTS = (() => {
+  const a = alternativesWith([...STRENGTH_SQUAT_ALTS, 'Squat']);
+  const benchAux = [...BENCH_ALTS, 'Bench Press'];
+  const deadAux = [...DEADLIFT_ALTS.slice(0, -1), 'Deadlift', 'Trap Bar Deadlift']; // C15
+  const ohpAux = [...OHP_ALTS, 'OHP'];
+  return {
+    ...a, squat: ['Squat', ...STRENGTH_SQUAT_ALTS], benchAux1: benchAux, benchAux2: benchAux,
+    deadliftAux: deadAux, ohpAux, ohp: ['Push Press', 'OHP', ...OHP_ALTS.slice(1)],
+    back1: UPPER_BACK_OPTIONS, back2: UPPER_BACK_OPTIONS, back3: UPPER_BACK_OPTIONS
+  };
+})();
 const ALTERNATIVES_BY_PROGRAM = {
   hypertrophy: alternativesWith(SQUAT_ALTS),
   rtf: alternativesWith(STRENGTH_SQUAT_ALTS),
   rir: alternativesWith(STRENGTH_SQUAT_ALTS),
-  strength: alternativesWith(STRENGTH_SQUAT_ALTS)
+  strength: alternativesWith(STRENGTH_SQUAT_ALTS),
+  lp: LP_ALTS
 };
 const ALTERNATIVES = ALTERNATIVES_BY_PROGRAM.hypertrophy;
 const alternativesFor = (slotId, programId) => (ALTERNATIVES_BY_PROGRAM[programId || activeProgram] || ALTERNATIVES)[slotId] || [];
@@ -400,6 +481,23 @@ const LF_SPLITS = {
   ]
 };
 
+/* Linear Progression's own day sheets: SBS Linear Progression.xlsx 3x-6x and
+ * SBS Linear Progression LF.xlsx 3x/4x/5xa/5xb/6x (their Setup rows 3-17 give
+ * each lift's day). The three back exercises sit on separate days. */
+const daysOf = (...list) => list.map((lifts, i) => ({ name: `Day ${i + 1}`, lifts }));
+const LP_SPLITS = {
+  '3x': daysOf(['squat', 'ohp', 'deadliftAux', 'benchAux2', 'back3'], ['bench', 'squatAux1', 'ohpAux', 'back1'], ['deadlift', 'benchAux1', 'squatAux2', 'back2']),
+  '4x': daysOf(['squat', 'benchAux2', 'deadliftAux', 'back2'], ['bench', 'squatAux1', 'ohpAux'], ['deadlift', 'benchAux1', 'back3'], ['ohp', 'squatAux2', 'back1']),
+  '5x': daysOf(['squat', 'ohpAux', 'back1'], ['bench', 'squatAux1'], ['deadlift', 'benchAux1', 'back3'], ['ohp', 'squatAux2'], ['benchAux2', 'deadliftAux', 'back2']),
+  '6x': daysOf(['squat', 'benchAux2'], ['deadliftAux', 'back3'], ['bench', 'squatAux1'], ['deadlift', 'ohpAux', 'back2'], ['squatAux2', 'benchAux1'], ['ohp', 'back1']),
+  'lf3x': daysOf(['squat', 'deadlift', 'squatAux1', 'back3'], ['bench', 'ohpAux', 'benchAux1', 'back1'], ['ohp', 'squatAux2', 'benchAux2', 'deadliftAux', 'back2']),
+  'lf4x': daysOf(['squat', 'deadliftAux', 'squatAux1', 'back2'], ['bench', 'ohpAux', 'benchAux2'], ['deadlift', 'squatAux2', 'back3'], ['ohp', 'benchAux1', 'back1']),
+  'lf5xa': daysOf(['squat', 'squatAux1', 'back1'], ['bench', 'ohpAux', 'benchAux1'], ['deadlift', 'back3'], ['ohp', 'benchAux2'], ['squatAux2', 'deadliftAux', 'back2']),
+  'lf5xb': daysOf(['squat', 'deadliftAux', 'back1'], ['bench', 'ohpAux'], ['deadlift', 'squatAux1', 'back3'], ['ohp', 'benchAux2'], ['squatAux2', 'benchAux1', 'back2']),
+  'lf6x': daysOf(['squat', 'squatAux1'], ['bench', 'benchAux1', 'back3'], ['deadlift'], ['ohp', 'back2'], ['squatAux2', 'deadliftAux'], ['benchAux2', 'ohpAux', 'back1'])
+};
+PROGRAMS.lp.splits = LP_SPLITS;
+
 /* Programs in the app, in the order the picker shows them. ready = its engine
    is in and checked against the workbook. frequencies = its day sheets. */
 const FULL_BODY = ['2x', '3x', '4x', '5x', '6x'];
@@ -409,11 +507,15 @@ const PROGRAM_LIST = [
   { id: 'rtf', ready: true, frequencies: [...FULL_BODY, ...LF] },
   { id: 'rir', ready: true, frequencies: [...FULL_BODY, ...LF] },
   { id: 'strength', ready: true, frequencies: [...FULL_BODY, ...LF] },
-  { id: 'lp', ready: false, frequencies: ['3x', '4x', '5x', '6x', ...LF] },
+  { id: 'lp', ready: true, frequencies: ['3x', '4x', '5x', '6x', ...LF] },
   { id: 'novice', ready: false, frequencies: ['3x', '4x', '5x'] }
 ];
 const isLowFrequency = (key) => String(key).startsWith('lf');
-const splitFor = (key) => SPLITS[key] || LF_SPLITS[key] || SPLITS['3x'];
+const splitFor = (key, programId) => {
+  const own = programOf(programId).splits;
+  if (own) return own[key] || own['3x'];
+  return SPLITS[key] || LF_SPLITS[key] || SPLITS['3x'];
+};
 
 /* --------------------------------------------------------------------------
    1RM estimation (for the setup screen only)
@@ -452,13 +554,13 @@ function estimateOneRepMax(weight, reps) {
  */
 function prescribe(opts) {
   const {
-    trainingMax, week, isAux, rounding = 2.5, lastSetRir = null, program
+    trainingMax, week, isAux, rounding = 2.5, lastSetRir = null, program, liftId
   } = opts;
   const sets = opts.sets || programOf(program).sets;
 
-  const intensity = intensityForWeek(week, isAux, program);
+  const intensity = intensityForWeek(week, isAux, program, liftId);
   const weight = mround(trainingMax * intensity, rounding);
-  const deload = isDeloadWeek(week);
+  const deload = isDeloadWeek(week, program);
   // Deload weeks type the reps in rather than looking them up: every set is
   // 5 reps (3x!AS5, CP5 and the week-21 column hold 5.0 in each workbook).
   const normalReps = deload ? DELOAD_REPS : normalSetReps(intensity, program);
@@ -521,7 +623,7 @@ function nextTrainingMax(opts) {
     trainingMax, week, repsAchieved, repOutTarget, rounding = 2.5
   } = opts;
 
-  if (isDeloadWeek(week) || repsAchieved == null || repOutTarget == null) {
+  if (isDeloadWeek(week, opts.program) || repsAchieved == null || repOutTarget == null) {
     return { trainingMax, factor: 0, label: 'No change', delta: null };
   }
   const adj = trainingMaxAdjustment(repsAchieved, repOutTarget);
@@ -695,6 +797,37 @@ function selfTest() {
   expect('Strength 4 sets: holds', setsToRirAdjustment(4, 'strength').factor, 0);
   expect('Strength 3 sets: -5% (K6)', setsToRirAdjustment(3, 'strength').factor, -0.05);
 
+  // Linear Progression, 3x sheet week 1 (Quick Setup maxes D5:D19).
+  const lp = (tm, liftId, aux) => prescribe({ trainingMax: tm, week: 1, isAux: aux, program: 'lp', liftId });
+  expect('LP Squat B5 (TM 150 @ 87.5%)', lp(150, 'squat', false).weight, 132.5);
+  expect('LP Squat reps C5', lp(150, 'squat', false).normalReps, 3);
+  expect('LP Squat RIR target D5', lp(150, 'squat', false).rirTarget, 0);
+  expect('LP Squat set goal E5', lp(150, 'squat', false).sets.length, 3);
+  expect('LP Push Press B7 (TM 80)', lp(80, 'ohp', false).weight, 70);
+  expect('LP Deadlift aux B9 (TM 200 @ 75%)', lp(200, 'deadliftAux', true).weight, 150);
+  expect('LP Deadlift aux reps C9', lp(200, 'deadliftAux', true).normalReps, 8);
+  expect('LP Bench aux 2 B11 (TM 100)', lp(100, 'benchAux2', true).weight, 75);
+  expect('LP Pull-downs B13 (TM 85)', lp(85, 'back3', true).weight, 65);
+  expect('LP Front Squat B22 (TM 125 @ 82.5%)', lp(125, 'squatAux1', true).weight, 102.5);
+  expect('LP Front Squat reps C22', lp(125, 'squatAux1', true).normalReps, 5);
+  expect('LP week 7 is no deload', isDeloadWeek(7, 'lp') ? 1 : 0, 0);
+  expect('LP week 21 intensity W58', intensityForWeek(21, false, 'lp'), 0.875);
+  expect('LP 1 above RIR target L6', lastSetRirAdjustment({ setsCompleted: 3, setGoal: 3, rir: 1, rirTarget: 0, program: 'lp' }).factor, 0.01);
+  expect('LP 2 above M6', lastSetRirAdjustment({ setsCompleted: 3, setGoal: 3, rir: 2, rirTarget: 0, program: 'lp' }).factor, 0.03);
+  expect('LP 3 above N6', lastSetRirAdjustment({ setsCompleted: 3, setGoal: 3, rir: 3, rirTarget: 0, program: 'lp' }).factor, 0.05);
+  expect('LP 5+ above P6', lastSetRirAdjustment({ setsCompleted: 3, setGoal: 3, rir: 6, rirTarget: 0, program: 'lp' }).factor, 0.05);
+  expect('LP on target K6', lastSetRirAdjustment({ setsCompleted: 3, setGoal: 3, rir: 0, rirTarget: 0, program: 'lp' }).factor, 0);
+  expect('LP 2 sets short I6', lastSetRirAdjustment({ setsCompleted: 1, setGoal: 3, rir: 0, rirTarget: 0, program: 'lp' }).factor, -0.05);
+  expect('LP 3x day 1 has 5 lifts (rows 4-13)', splitFor('3x', 'lp')[0].lifts.length, 5);
+  for (const s of EVERY_SLOT) {
+    expect(`LP ${s.id} default is in its list`, LP_ALTS[s.id].includes(PROGRAMS.lp.defaults[s.id]) ? 1 : 0, 1);
+  }
+  // Every LP slot sits on exactly one day of every LP day sheet.
+  for (const [key, split] of Object.entries(LP_SPLITS)) {
+    const ids = split.flatMap((d) => d.lifts).sort().join();
+    expect(`LP ${key} holds each slot once`, ids === EVERY_SLOT.map((x) => x.id).sort().join() ? 1 : 0, 1);
+  }
+
   if (failures.length) {
     console.error('[SBS engine] self-test failures:\n' + failures.join('\n'));
   }
@@ -721,6 +854,10 @@ const SBSEngine = {
   MAIN_SLOTS,
   AUX_SLOTS,
   ALL_SLOTS,
+  BACK_SLOTS,
+  EVERY_SLOT,
+  allSlots,
+  auxSlots,
   isMainLift,
   UPPER_BACK_OPTIONS,
   ALTERNATIVES,
@@ -735,6 +872,7 @@ const SBSEngine = {
   alternativesFor,
   defaultNameFor,
   TM_ADJUSTMENTS,
+  tmResponseTable,
   TOTAL_WEEKS,
   BLOCK_WEEKS
 };

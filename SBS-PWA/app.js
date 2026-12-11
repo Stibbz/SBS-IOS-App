@@ -60,7 +60,7 @@ let state = seedLifts(defaultState());
 const store = new window.SBSStore.Store();
 
 function seedLifts(s) {
-  for (const slot of E.ALL_SLOTS) {
+  for (const slot of E.EVERY_SLOT) {
     if (!s.config.lifts[slot.id]) {
       s.config.lifts[slot.id] = { name: E.defaultNameFor(slot.id, s.config.program) || slot.defaultName, startTm: null, sets: null };
     }
@@ -82,7 +82,7 @@ function flushSave() {
 }
 
 const isConfigured = () =>
-  E.ALL_SLOTS.some((s) => Number(state.config.lifts[s.id]?.startTm) > 0);
+  E.allSlots(programId()).some((s) => Number(state.config.lifts[s.id]?.startTm) > 0);
 
 /* ==========================================================================
    Derived program values
@@ -101,7 +101,7 @@ const days = () => programSplit()
  * is trained. Each lift stays on exactly one day a week, as the program needs.
  */
 function programSplit() {
-  const base = E.splitFor(state.config.frequency);
+  const base = E.splitFor(state.config.frequency, programId());
   const dayOf = state.config.dayOf || {};
   if (!Object.keys(dayOf).length) return base;
   const out = base.map((d) => ({ ...d, lifts: [] }));
@@ -265,7 +265,7 @@ function repOutResult(liftId, week) {
  */
 function lastSetRirResult(liftId, week, entry) {
   const goal = setCountFor(liftId, week);
-  const plan = E.prescribe({ trainingMax: 1, week, isAux: !E.isMainLift(liftId), sets: goal });
+  const plan = E.prescribe({ trainingMax: 1, week, isAux: !E.isMainLift(liftId), sets: goal, liftId });
   const done = entry.sets.slice(0, goal).filter((x) => x.done).length;
   const last = entry.sets[goal - 1];
   const rir = last?.done && last.rir != null ? Number(last.rir) : null;
@@ -311,6 +311,7 @@ function liftPlan(liftId, week) {
     trainingMax: trainingMax(liftId, week),
     week,
     isAux,
+    liftId,
     sets: setCountFor(liftId, week),
     rounding: state.profile.rounding,
     lastSetRir: cappedRirFor(liftId, week)
@@ -748,6 +749,7 @@ function currentWeek() {
 }
 
 function weekLabel(w) {
+  if (E.PROGRAMS[programId()].deloads === false) return PROGRAM_INFO[programId()].name; // no blocks to name
   const block = Math.floor((w - 1) / E.BLOCK_WEEKS) + 1;
   return E.isDeloadWeek(w) ? `Block ${block} · Deload` : `Block ${block}`;
 }
@@ -841,8 +843,12 @@ const LIFT_COLOR = {
   squat: 'coral', squatAux1: 'coral', squatAux2: 'coral',
   bench: 'blue', benchAux1: 'blue', benchAux2: 'blue',
   deadlift: 'green', deadliftAux: 'green',
-  ohp: 'yellow', ohpAux: 'yellow'
+  ohp: 'yellow', ohpAux: 'yellow',
+  back1: 'purple', back2: 'purple', back3: 'purple'
 };
+/** Programs whose upper back is a per-day pick (all but Linear Progression, which has back lifts). */
+const upperBackOn = () => E.PROGRAMS[programId()].upperBackExtras !== false;
+const slotKind = (id) => (E.isMainLift(id) ? 'Main lift' : /^back\d$/.test(id) ? 'Back' : 'Auxiliary');
 
 let activeItem = null;   // key of the exercise page that is open, e.g. 'lift:squat'
 
@@ -892,7 +898,7 @@ function seedExtras(week, dayIndex) {
   };
 
   if (!logged(session.upperBack)) {
-    const name = plan.upperBack || '';
+    const name = upperBackOn() ? plan.upperBack || '' : '';
     if ((session.upperBack?.name || '') !== name) {
       session.upperBack = { name, sets: name ? carryForward(week, dayIndex, 'upperBack', name, 3) : [] };
     }
@@ -927,7 +933,7 @@ function dayItems(week, dayIndex) {
     return { key: `lift:${liftId}`, kind: 'lift', liftId, name: state.config.lifts[liftId]?.name || liftId, color: LIFT_COLOR[liftId] || 'blue', done, total };
   });
   const ub = session.upperBack;
-  items.push({
+  if (upperBackOn() || ub.name) items.push({
     key: 'ub', kind: 'ub', name: ub.name || 'Upper back', color: 'purple', holder: ub, optional: !ub.name,
     done: ub.sets.filter((s) => s.done).length, total: ub.name ? ub.sets.length : 0
   });
@@ -1533,6 +1539,7 @@ function previousPerformance(liftId, week) {
         trainingMax: trainingMax(liftId, w),
         week: w,
         isAux: !E.isMainLift(liftId),
+        liftId,
         sets: setCountFor(liftId, w),
         rounding: state.profile.rounding
       });
@@ -2241,15 +2248,21 @@ function renderProgram(root) {
   });
 
   const info = el('div', 'notice');
-  const pct = (w) => `${Math.round(E.intensityForWeek(w, false) * 1000) / 10}%`;
-  info.innerHTML = `<b>How this progresses.</b> ${esc(PROGRAM_INFO[programId()].name)} runs three 7-week blocks. `
-    + `Main lifts start at ${pct(1)} and reach ${pct(20)} in week 20, in three-week waves. `
-    + `Weeks 7, 14 and 21 are deloads at ${pct(7)}. Your training max moves only on the last set of each lift.`;
+  const pct = (w, aux, id) => `${Math.round(E.intensityForWeek(w, aux, undefined, id) * 1000) / 10}%`;
+  if (E.PROGRAMS[programId()].deloads === false) {
+    info.innerHTML = `<b>How this progresses.</b> ${esc(PROGRAM_INFO[programId()].name)} keeps every lift at one weight-to-max ratio: `
+      + `main lifts at ${pct(1, false)}, the first squat and bench auxiliaries at ${pct(1, true, 'squatAux1')}, the rest at ${pct(1, true)}. `
+      + 'There are no deload weeks. The weight climbs because your training max does, by how many reps you had left on the last set.';
+  } else {
+    info.innerHTML = `<b>How this progresses.</b> ${esc(PROGRAM_INFO[programId()].name)} runs three 7-week blocks. `
+      + `Main lifts start at ${pct(1, false)} and reach ${pct(20, false)} in week 20, in three-week waves. `
+      + `Weeks 7, 14 and 21 are deloads at ${pct(7, false)}. Your training max moves only on the last set of each lift.`;
+  }
   root.appendChild(info);
 
   root.appendChild(el('h2', 'section-title', 'Training max response'));
   const ref = el('section', 'card list');
-  for (const row of E.TM_ADJUSTMENTS) {
+  for (const row of E.tmResponseTable()) {
     const r = el('div', 'list-row static');
     r.appendChild(el('span', 'grow', row.label));
     const pct = el('span', `delta ${row.factor > 0 ? 'up' : row.factor < 0 ? 'down' : 'flat'}`);
@@ -2730,7 +2743,7 @@ function renderHome(root) {
 
   // Cycle
   const cyc = el('section', 'card');
-  const nextDeload = [7, 14, 21].find((x) => x >= w);
+  const nextDeload = [7, 14, 21].find((x) => x >= w && E.isDeloadWeek(x));
   const head = el('div', 'cycle-head');
   head.innerHTML = `<span>Cycle ${cycleNo()}</span><span>Week ${w} of ${E.TOTAL_WEEKS}${nextDeload && nextDeload !== w ? ` · deload in week ${nextDeload}` : E.isDeloadWeek(w) ? ' · deload' : ''}</span>`;
   cyc.appendChild(head);
@@ -2986,7 +2999,7 @@ function renderLiftDetail(root) {
   root.appendChild(bar);
 
   const head = el('div', 'page-head');
-  head.appendChild(el('div', 'page-eyebrow', E.isMainLift(liftId) ? 'Main lift' : 'Auxiliary'));
+  head.appendChild(el('div', 'page-eyebrow', slotKind(liftId)));
   head.appendChild(el('h1', null, lift.name));
   root.appendChild(head);
 
@@ -3080,7 +3093,7 @@ function projectionChart(p) {
     return out.join(' ');
   };
   let svg = '';
-  for (const d of [7, 14, 21]) svg += `<rect class="deload-band" x="${(xAt(d) - 6).toFixed(1)}" y="0" width="12" height="${h}"/>`;
+  for (const d of [7, 14, 21].filter((x) => E.isDeloadWeek(x))) svg += `<rect class="deload-band" x="${(xAt(d) - 6).toFixed(1)}" y="0" width="12" height="${h}"/>`;
   for (let i = 0; i <= 3; i++) {
     const v = min + (span * i) / 3;
     const y = yAt(v);
@@ -3134,7 +3147,7 @@ function liftSeries(liftId) {
 function renderProgress(root) {
   header(root, { eyebrow: 'Training max by week', title: 'Progress' });
 
-  const lifts = E.ALL_SLOTS.filter((slot) => Number(state.config.lifts[slot.id]?.startTm) > 0);
+  const lifts = E.allSlots().filter((slot) => Number(state.config.lifts[slot.id]?.startTm) > 0);
   const anyData = lifts.some((slot) => lastLoggedWeek(slot.id));
   if (!anyData) {
     const card = el('section', 'card');
@@ -3570,7 +3583,8 @@ const MUSCLES = ['Chest', 'Back', 'Shoulders', 'Legs', 'Biceps', 'Triceps', 'Cor
 const SLOT_MUSCLES = {
   squat: ['Legs'], bench: ['Chest'], deadlift: ['Back', 'Legs'], ohp: ['Shoulders'],
   squatAux1: ['Legs'], squatAux2: ['Legs'], benchAux1: ['Chest'], benchAux2: ['Chest'],
-  deadliftAux: ['Legs'], ohpAux: ['Shoulders']
+  deadliftAux: ['Legs'], ohpAux: ['Shoulders'],
+  back1: ['Back'], back2: ['Back'], back3: ['Back']
 };
 
 /** A first guess from the name, so a new accessory rarely needs its muscles picked. */
@@ -3644,12 +3658,14 @@ const SUGGEST = {
 };
 const SLOT_PATTERN = {
   squat: 'squat', squatAux1: 'squat', squatAux2: 'squat', deadlift: 'hinge', deadliftAux: 'hinge',
-  bench: 'horizontal press', benchAux1: 'horizontal press', benchAux2: 'horizontal press', ohp: 'overhead press', ohpAux: 'overhead press'
+  bench: 'horizontal press', benchAux1: 'horizontal press', benchAux2: 'horizontal press', ohp: 'overhead press', ohpAux: 'overhead press',
+  back1: 'upper back', back2: 'upper back', back3: 'upper back'
 };
 // Helpers each slot works hard enough to count as half a set (R5).
 const SLOT_HELPERS = {
   bench: ['Triceps', 'Shoulders'], benchAux1: ['Triceps', 'Shoulders'], benchAux2: ['Triceps', 'Shoulders'],
-  ohp: ['Triceps'], ohpAux: ['Triceps'], deadliftAux: ['Back']
+  ohp: ['Triceps'], ohpAux: ['Triceps'], deadliftAux: ['Back'],
+  back1: ['Biceps'], back2: ['Biceps'], back3: ['Biceps']
 };
 function namePattern(name) {
   const n = String(name || '').toLowerCase();
@@ -3815,7 +3831,7 @@ function weekAdvice() {
     if (patterns[p] === 1) out.push({ level: 'info', src: SRC.workbook, text: `Only one ${p} lift this week. SBS's templates train each pattern twice: the main lift on one day, an auxiliary on another.` });
   }
   const ubDays = dayExtras().slice(0, days().length).filter((x) => x.upperBack).length;
-  if (ubDays < 2) {
+  if (ubDays < 2 && upperBackOn()) {
     out.push({ level: 'warn', src: SRC.upperBack, fix: { label: '+ Add upper back to 2 days', run: fillUpperBack },
       text: `Upper back on ${ubDays === 0 ? 'no days' : 'one day'}. SBS suggests a row or pull-up on 2 or 3 days a week.` });
   }
@@ -3939,8 +3955,14 @@ function liftsCard(title) {
     }
   };
   group('Main lifts', E.MAIN_SLOTS);
-  const gap = Math.round((E.intensityForWeek(1, false) - E.intensityForWeek(1, true)) * 100);
-  group(`Auxiliaries · ${gap} points lower`, E.AUX_SLOTS);
+  if (E.PROGRAMS[programId()].slotIntensity) {
+    // Linear Progression sets each slot's intensity on its own (82.5% or 75%).
+    group('Auxiliaries · lighter than the main lifts', E.AUX_SLOTS);
+    group('Back exercises', E.BACK_SLOTS);
+  } else {
+    const gap = Math.round((E.intensityForWeek(1, false) - E.intensityForWeek(1, true)) * 100);
+    group(`Auxiliaries · ${gap} points lower`, E.AUX_SLOTS);
+  }
   card.appendChild(btn('btn ghost block', 'Estimate a max from a set I have done', openEstimator));
   return card;
 }
@@ -3962,7 +3984,7 @@ function arrangeCard(title) {
     group.dataset.day = String(i);
     const head = el('div', 'plan-day-head');
     head.appendChild(el('span', 'eyebrow', `${d.name}${state.config.schedule?.[i] ? ` · ${state.config.schedule[i]}` : ''}`));
-    const n = d.lifts.length + (x.upperBack ? 1 : 0) + x.accessories.length;
+    const n = d.lifts.length + (x.upperBack && upperBackOn() ? 1 : 0) + x.accessories.length;
     head.appendChild(el('span', 'plan-day-count', `${n} exercise${n === 1 ? '' : 's'} · ~${Math.round((n * 3.2 * 2.6 + 12) / 5) * 5} min`));
     group.appendChild(head);
 
@@ -3981,7 +4003,7 @@ function arrangeCard(title) {
     for (const id of d.lifts) {
       const lift = state.config.lifts[id];
       const row = gripRow(`lift:${id}`, E.isMainLift(id) ? 'main' : 'aux',
-        `<b>${esc(lift.name)}</b><span>${E.isMainLift(id) ? 'Main lift' : 'Auxiliary'} · ${esc(fmtWeight(lift.startTm))} · ${esc(liftMuscles(id).join(', '))}</span>`,
+        `<b>${esc(lift.name)}</b><span>${slotKind(id)} · ${esc(fmtWeight(lift.startTm))} · ${esc(liftMuscles(id).join(', '))}</span>`,
         () => openAlternativesSheet(id));
       group.appendChild(row);
     }
@@ -3992,7 +4014,7 @@ function arrangeCard(title) {
     ub.innerHTML = x.upperBack
       ? `<span class="plan-lift-name"><b>${esc(x.upperBack)}</b><span>Upper back · 3 sets · tap to change</span></span><span class="list-chev">${ICONS.next}</span>`
       : `<span class="plan-lift-name"><b class="muted">+ Choose an upper back exercise</b><span>Optional · a row or pull-up for this day</span></span><span class="list-chev">${ICONS.next}</span>`;
-    group.appendChild(ub);
+    if (upperBackOn()) group.appendChild(ub);
     x.accessories.forEach((a, j) => {
       const row = gripRow(`acc:${i}:${j}`, 'acc',
         `<b>${esc(a.name)}</b><span>${Number(a.sets) || 3} × ${esc(a.reps || '8–12')} · ${esc(accessoryMuscles(a).join(', ') || 'muscle not known')}</span>`,
@@ -4163,12 +4185,14 @@ function enableDrag(container, onDrop, validate) {
 
 /** Swap a lift for one of the program's listed alternatives for that slot. */
 function openAlternativesSheet(liftId) {
-  const slot = E.ALL_SLOTS.find((x) => x.id === liftId);
+  const slot = E.allSlots().find((x) => x.id === liftId);
   const lift = state.config.lifts[liftId];
   const options = E.alternativesFor(liftId).slice();
   // An older plan may hold a name from before the lists; keep showing it so it can be swapped out.
   if (!options.includes(lift.name)) options.unshift(lift.name);
-  const takenBy = (n) => E.ALL_SLOTS.find((s) => s.id !== liftId && state.config.lifts[s.id]?.name === n);
+  // Linear Progression lists the main lift again in its auxiliary slots, run lighter, so names may repeat there.
+  const unique = E.PROGRAMS[programId()].uniqueNames !== false;
+  const takenBy = (n) => unique && E.allSlots().find((s) => s.id !== liftId && state.config.lifts[s.id]?.name === n);
   const items = options.map((n) => {
     const other = takenBy(n);
     const sub = other ? `Already your ${other.slot.toLowerCase()}` : n === E.defaultNameFor(liftId) ? 'Program default' : null;
@@ -4183,7 +4207,7 @@ function openAlternativesSheet(liftId) {
         `Your logged ${lift.name} sets stay in this slot's history, and the training max carries on from them. `
         + 'If the new exercise is much stronger or weaker, set a new starting max too.', apply, 'Switch');
     } else apply();
-  }, `The exercises the SBS sheet lists for the ${slot.slot.toLowerCase()} slot. Each one can be used once. The muscles it trains come with the slot.`);
+  }, `The exercises the SBS sheet lists for the ${slot.slot.toLowerCase()} slot.${unique ? ' Each one can be used once.' : ''} The muscles it trains come with the slot.`);
 }
 
 function toast(text, ms = 1800) {
@@ -4376,9 +4400,9 @@ function chooseProgram(id) {
   state.config.program = id;
   E.setProgram(id);
   const prog = E.PROGRAM_LIST.find((x) => x.id === id);
-  for (const slot of E.ALL_SLOTS) {
+  for (const slot of E.EVERY_SLOT) {
     const lift = state.config.lifts[slot.id];
-    if (lift) lift.name = E.defaultNameFor(slot.id, id);
+    if (lift) lift.name = E.defaultNameFor(slot.id, id) || slot.defaultName;
   }
   state.config.sets = E.PROGRAMS[id].sets;
   if (!prog.frequencies.includes(state.config.frequency)) { applyFrequency('3x'); return; }
@@ -4414,7 +4438,7 @@ function renderSetup(root) {
     root.appendChild(intro);
     root.appendChild(liftsCard('Lifts and starting maxes'));
   } else if (setupStep === 2) {
-    root.appendChild(el('div', 'notice info', 'Put each lift on a day, then fill the days with an upper back exercise and accessories. '
+    root.appendChild(el('div', 'notice info', `Put each lift on a day, then fill the days with ${upperBackOn() ? 'an upper back exercise and ' : ''}accessories. `
       + 'Yellow marks a clash or a gap; the balance below suggests what to add.'));
     root.appendChild(arrangeCard('Your week'));
     root.appendChild(balanceCard());
@@ -5227,7 +5251,7 @@ function openEstimator() {
     recalc();
     panel.appendChild(btn('btn primary block', 'Use as a starting max…', () => {
       if (!tm) return;
-      const items = E.ALL_SLOTS.map((slot) => ({
+      const items = E.allSlots().map((slot) => ({
         value: slot.id,
         label: state.config.lifts[slot.id]?.name || slot.defaultName,
         sub: Number(state.config.lifts[slot.id]?.startTm) > 0 ? `now ${fmtWeight(state.config.lifts[slot.id].startTm)}` : 'not set'
