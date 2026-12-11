@@ -876,6 +876,31 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .pick[aria-pressed="true"] .radio { border: 7px solid var(--white); background: var(--on-white); }
 .pick.deload small { color: var(--deload); }
 
+/* Dumbbell sheet: the graphic beside the per-hand number. */
+.db-sheet { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+.db-num { display: flex; flex-direction: column; line-height: 1.1; }
+.db-num b { font-size: 1.7rem; font-weight: 700; }
+.db-num span { font-size: 0.86rem; color: var(--ink-dim); }
+
+/* Stack sheet: plate 1 at the top, the pin on the plate selected. */
+.stack-sheet { display: flex; flex-direction: column; gap: 3px; margin-bottom: 12px; }
+.stack-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: var(--raised-2);
+  color: var(--ink-faint);
+  font-size: 0.86rem;
+}
+.stack-row.on { background: rgba(62, 123, 250, 0.18); color: var(--ink); }
+.stack-row.pinned { box-shadow: inset 0 0 0 1.5px var(--blue); color: var(--ink); font-weight: 600; }
+.stack-plate { width: 22px; text-align: right; color: var(--ink-faint); }
+.stack-row.on .stack-plate { color: var(--ink-dim); }
+.stack-weight { flex: 1; }
+.stack-pin { width: 16px; height: 6px; border-radius: 3px; background: #f5c451; }
+
 .plates { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .plate {
   --h: 60px;
@@ -1062,6 +1087,8 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .sync-pill.update i { background: var(--blue); }
 .barbell-btn { flex: 0 0 auto; display: grid; align-items: center; min-height: 44px; }
 .barbell-btn:active .barbell { opacity: 1; }
+/* The dumbbell and stack graphics sit in the same slot as the loaded bar. */
+.barbell.stack svg, .barbell.dumbbell svg { display: block; }
 .rep-shift { display: flex; justify-content: space-between; margin-top: 8px; }
 .rep-shift .chip-btn { min-height: 34px; font-size: 0.82rem; background: transparent; color: var(--ink-dim); }
 .review-next { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin: 10px 0 16px; }
@@ -1125,6 +1152,9 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .plan-lift.nv { flex-wrap: wrap; row-gap: 2px; }
 .nv-kind { order: 3; flex-basis: 100%; text-align: left; font-size: 0.8rem; color: var(--blue); padding: 2px 0; }
 .nv-kind.on { color: var(--purple); }
+.nv-impl { order: 4; flex-basis: 100%; text-align: left; font-size: 0.8rem; color: var(--ink-dim); padding: 2px 0; }
+.nv-impl:active { color: var(--ink); }
+.plan-lift:not(.nv) { flex-wrap: wrap; row-gap: 2px; }
 .plan-lift .grip { color: var(--ink-faint); display: inline-grid; width: 16px; margin-left: -2px; }
 .plan-lift .grip svg { width: 16px; height: 16px; }
 .plan-lift[data-drag] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }

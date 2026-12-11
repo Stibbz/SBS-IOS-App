@@ -21,6 +21,11 @@ function defaultState() {
       rounding: 2.5,
       barWeight: 20,
       plates: [25, 20, 15, 10, 5, 2.5, 1.25],
+      // Smallest jump per implement. `rounding` above stays the fallback for
+      // anything not tied to one lift: the max estimator, a heavy single.
+      increments: { ...E.DEFAULT_INCREMENTS.kg },
+      // Smallest plate on a selectorised stack, for working out the pin.
+      stackStep: E.DEFAULT_STACK_STEP.kg,
       hrRest: 60,
       hrMax: 188,
       audioCue: true,
@@ -60,13 +65,37 @@ let state = seedLifts(defaultState());
 const store = new window.SBSStore.Store();
 
 function seedLifts(s) {
+  migrateLoading(s);
   for (const slot of E.EVERY_SLOT) {
     if (!s.config.lifts[slot.id]) {
       s.config.lifts[slot.id] = { name: E.defaultNameFor(slot.id, s.config.program) || slot.defaultName, startTm: null, sets: null };
     }
-    if (E.NOVICE_BODYWEIGHT.has(slot.id) && s.config.lifts[slot.id].bodyweight == null) s.config.lifts[slot.id].bodyweight = true;
+    const lift = s.config.lifts[slot.id];
+    if (E.NOVICE_BODYWEIGHT.has(slot.id) && lift.bodyweight == null) lift.bodyweight = true;
+    // How the lift is loaded. Guessed from the name the first time, then kept:
+    // it is the user's to change, and swapping the exercise guesses afresh.
+    if (!lift.implement) lift.implement = E.implementFromName(lift.name, !!lift.bodyweight);
   }
   return s;
+}
+
+/*
+ * A log from before per-implement increments keeps the rounding it already
+ * had for everything that loads with plates, because those weights are
+ * already in use. Dumbbells are the one case plate rounding gets wrong - a
+ * rack has no 1.25 kg step - so they take the rack step instead.
+ */
+function migrateLoading(s) {
+  const p = s.profile;
+  const unit = p.units === 'lb' ? 'lb' : 'kg';
+  if (!p.increments || typeof p.increments !== 'object') {
+    const had = Number(p.rounding) > 0 ? Number(p.rounding) : E.DEFAULT_INCREMENTS[unit].barbell;
+    p.increments = {
+      barbell: had, machine: had, cable: had,
+      dumbbell: E.DEFAULT_INCREMENTS[unit].dumbbell
+    };
+  }
+  if (!(Number(p.stackStep) > 0)) p.stackStep = E.DEFAULT_STACK_STEP[unit];
 }
 
 /* Saved straight away, not after a delay: a tap is in the phone's database
@@ -207,6 +236,14 @@ const isNovice = () => E.PROGRAMS[programId()].style === 'novice';
 /** A set is dealt with once it is ticked or skipped; only ticked sets count as lifted. */
 const handled = (x) => !!(x && (x.done || x.skipped));
 const isBodyweight = (liftId) => isNovice() && !!state.config.lifts[liftId]?.bodyweight;
+/** How a lift is loaded: barbell, dumbbell, machine, cable or bodyweight. */
+const implementOf = (liftId) => {
+  const lift = state.config.lifts[liftId];
+  if (isBodyweight(liftId)) return 'bodyweight';
+  return lift?.implement || E.implementFromName(lift?.name, false);
+};
+/** The smallest jump this lift's weights are rounded to. */
+const stepFor = (liftId) => E.incrementFor(implementOf(liftId), state.profile.increments, state.profile.rounding);
 
 /**
  * Novice Hypertrophy: this week's weight, sets and reps for an exercise,
@@ -219,7 +256,7 @@ function noviceState(liftId, week) {
   const cacheKey = `nv:${liftId}:${week}`;
   if (tmCache.has(cacheKey)) return tmCache.get(cacheKey);
   const bodyweight = isBodyweight(liftId);
-  const opts = { bodyweight, rounding: Number(state.profile.rounding) || 2.5 };
+  const opts = { bodyweight, rounding: stepFor(liftId) };
   let st = E.noviceStart(Number(state.config.lifts[liftId]?.startTm) || 0, bodyweight);
   for (let w = 1; w < week; w++) {
     const entry = liftEntryIn(w, liftId);
@@ -379,7 +416,7 @@ function liftPlan(liftId, week) {
     isAux,
     liftId,
     sets: setCountFor(liftId, week),
-    rounding: state.profile.rounding,
+    rounding: stepFor(liftId),
     lastSetRir: cappedRirFor(liftId, week)
   });
   const cap = cappedRirFor(liftId, week);
@@ -1227,7 +1264,7 @@ function liftCardBody(body, week, it) {
 
   const started = entry.sets.some((x) => x.done);
   // Warm-up first on the main lifts: tick it off, then set 1 lights up.
-  const warm = E.isMainLift(liftId) && !started ? warmupSets(plan.weight) : [];
+  const warm = E.isMainLift(liftId) && !started ? warmupSets(plan.weight, liftId) : [];
   const ticks = entry.warmup || [];
   const warmPending = warm.length && !entry.warmupSkipped && warm.some((_, i) => !ticks[i]);
 
@@ -1237,8 +1274,7 @@ function liftCardBody(body, week, it) {
     warm.forEach((x, i) => {
       const done = !!ticks[i];
       const st = done ? 'done' : (!claimedWarm ? (claimedWarm = true, 'next') : null);
-      const per = x.weight > (Number(state.profile.barWeight) || 0)
-        ? `${fmtNum((x.weight - (Number(state.profile.barWeight) || 0)) / 2)} ${state.profile.units} / side` : 'Empty bar';
+      const per = loadingNote(x.weight, implementOf(liftId));
       const row = setRow({
         label: `Warm-up ${i + 1}`,
         reps: { circle: done ? '✓' : String(x.reps), text: String(x.reps) },
@@ -1256,8 +1292,9 @@ function liftCardBody(body, week, it) {
           save();
           render();
         },
-        platesFor: x.weight,
-        plateTitle: `Warm-up ${i + 1}`
+        loadFor: x.weight,
+        loadTitle: `Warm-up ${i + 1}`,
+        loadImplement: implementOf(liftId)
       });
       row.classList.add('is-warmup');
       list.appendChild(row);
@@ -1526,9 +1563,9 @@ const warmupOpen = new Set();
  * Warm-up ramp to the working weight. Not part of SBS, which leaves warm-ups
  * to you; this is the usual bar, then roughly 50 / 70 / 85% with falling reps.
  */
-function warmupSets(weight) {
+function warmupSets(weight, liftId) {
   const bar = Number(state.profile.barWeight) || 0;
-  const step = Number(state.profile.rounding) || 2.5;
+  const step = liftId ? stepFor(liftId) : Number(state.profile.rounding) || 2.5;
   const out = [];
   if (weight - bar >= 10) out.push({ weight: bar, reps: 10 });
   for (const [pct, reps] of [[0.5, 5], [0.7, 3], [0.85, 2]]) {
@@ -1539,7 +1576,7 @@ function warmupSets(weight) {
 }
 
 function warmupCard(liftId, weight) {
-  const sets = warmupSets(weight);
+  const sets = warmupSets(weight, liftId);
   if (!sets.length) return null;
   const open = warmupOpen.has(liftId);
   const card = el('section', 'card warmup');
@@ -1554,8 +1591,7 @@ function warmupCard(liftId, weight) {
   if (open) {
     const list = el('div', 'warmup-list');
     for (const x of sets) {
-      const per = x.weight > (Number(state.profile.barWeight) || 0)
-        ? `${fmtNum((x.weight - (Number(state.profile.barWeight) || 0)) / 2)} ${state.profile.units} / side` : 'empty bar';
+      const per = loadingNote(x.weight, implementOf(liftId), true);
       const row = el('div', 'warmup-row');
       row.innerHTML = `<b>${x.reps} × ${fmtNum(x.weight)} <small>${esc(state.profile.units)}</small></b><span>${esc(per)}</span>`;
       list.appendChild(row);
@@ -1612,7 +1648,7 @@ function previousPerformance(liftId, week) {
         isAux: !E.isMainLift(liftId),
         liftId,
         sets: setCountFor(liftId, w),
-        rounding: state.profile.rounding
+        rounding: stepFor(liftId)
       });
       return { week: w, weight: plan.weight, reps: result.reps, target: result.effectiveTarget };
     }
@@ -1634,7 +1670,7 @@ function previousSet(liftId, week, index) {
  * rep target, or the reps done), the big line is reps × weight, and the bar
  * on the right shows how to load it. Tapping the text opens the editor.
  */
-function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, onSkip, platesFor, plateTitle }) {
+function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, onSkip, loadFor, loadTitle, loadImplement }) {
   const row = el('div', 'set');
   if (st) row.classList.add(`is-${st}`);
   if (repOut) row.classList.add('is-repout');
@@ -1660,12 +1696,13 @@ function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, o
     skip.setAttribute('aria-label', `Skip ${label.toLowerCase()}`);
     row.appendChild(skip);
   }
-  if (platesFor != null && st !== 'skipped') {
-    // The bar opens the plate breakdown, which also warns when your plates
-    // cannot make the weight.
-    const bar = btn('barbell-btn', null, () => openPlateSheet(platesFor, plateTitle || label));
-    bar.appendChild(barbellGraphic(platesFor));
-    bar.setAttribute('aria-label', `Plates for ${fmtNum(platesFor)} ${state.profile.units}`);
+  // The loading graphic opens the breakdown for whatever this lift is loaded
+  // with, and that sheet warns when the weight cannot actually be made.
+  const kind = E.IMPLEMENT_GRAPHIC[loadImplement || 'barbell'];
+  if (loadFor != null && kind && st !== 'skipped') {
+    const bar = btn('barbell-btn', null, () => openLoadSheet(loadFor, loadImplement, loadTitle || label));
+    bar.appendChild(loadGraphic(kind, loadFor));
+    bar.setAttribute('aria-label', `${E.IMPLEMENT_LABELS[loadImplement || 'barbell']} loading for ${fmtNum(loadFor)} ${state.profile.units}`);
     row.appendChild(bar);
   }
   return row;
@@ -1694,8 +1731,9 @@ function liftSetRow(o, claim) {
     sub: isRir ? [`@ ${prescribed.targetRir} RIR${logged.rir != null ? ` · you rated ${logged.rir}` : ''}`, ...subParts].join(' · ') : subParts.join(' · '),
     state: st,
     repOut: isRepOut || isRir,
-    platesFor: weight,
-    plateTitle: plan.liftName,
+    loadFor: weight,
+    loadTitle: plan.liftName,
+    loadImplement: implementOf(liftId),
     onEdit: () => openLiftSetSheet(o),
     onSkip: () => skipLiftSet(o),
     onTick: () => {
@@ -1716,6 +1754,98 @@ function plateStyle(p) {
     25: ['#e5484d', 54], 20: ['#3e7bfa', 54], 15: ['#f5c451', 48], 10: ['#45c486', 42],
     5: ['#ececec', 32], 2.5: ['#5a5a5f', 26], 1.25: ['#b8b8bc', 22], 0.5: ['#8a8a90', 18]
   }[k] || ['#8a8a90', 18];
+}
+
+/** One line of how a weight is made up, for a set row's subtitle. */
+function loadingNote(weight, implement, lower = false) {
+  const w = Number(weight) || 0;
+  if (implement === 'dumbbell') return `${fmtNum(w)} ${state.profile.units} per hand`;
+  if (implement === 'machine' || implement === 'cable') {
+    const plan = E.stackPlan(w, state.profile.stackStep);
+    return `pin at plate ${plan.pin}`;
+  }
+  if (implement === 'bodyweight') return lower ? 'bodyweight' : 'Bodyweight';
+  const bar = Number(state.profile.barWeight) || 0;
+  if (w <= bar) return lower ? 'empty bar' : 'Empty bar';
+  return `${fmtNum((w - bar) / 2)} ${state.profile.units} / side`;
+}
+
+/* How to make the weight being typed into the set editor, in one line. */
+function loadingDetail(weight, implement) {
+  const w = Number(weight) || 0;
+  if (implement === 'dumbbell') {
+    const step = E.incrementFor('dumbbell', state.profile.increments, state.profile.rounding);
+    const plan = E.dumbbellPlan(w, step);
+    return `${fmtNum(w)} per hand · ${fmtNum(w * 2)} ${state.profile.units} in total`
+      + (plan.ok ? '' : ` (rack has no ${fmtNum(w)}: nearest ${fmtNum(plan.nearest)})`);
+  }
+  if (implement === 'machine' || implement === 'cable') {
+    const plan = E.stackPlan(w, state.profile.stackStep);
+    return plan.pin === 0 ? 'Nothing on the stack'
+      : `Pin at plate ${plan.pin}${plan.ok ? '' : ` (between plates: nearest ${fmtNum(plan.nearest)})`}`;
+  }
+  const bar = Number(state.profile.barWeight) || 0;
+  if (w <= bar) return 'Bar only';
+  const p = E.platesFor(w, bar, state.profile.plates);
+  return `Per side: ${p.plates.join(' + ') || '—'}${p.ok ? '' : ` (+${p.leftover} unloadable)`}`;
+}
+
+/** The loading graphic for one set row: a loaded bar, a dumbbell or a stack. */
+function loadGraphic(kind, weight) {
+  if (kind === 'dumbbell') return dumbbellGraphic(weight);
+  if (kind === 'stack') return stackGraphic(weight);
+  return barbellGraphic(weight);
+}
+
+/* A dumbbell, drawn side on: a handle with a bell at each end. The weight is
+   per hand, so there is nothing to split - the bells grow with the load
+   instead, which is what tells a light row from a heavy one at a glance. */
+function dumbbellGraphic(weight) {
+  const wrap = el('div', 'barbell dumbbell');
+  wrap.setAttribute('aria-hidden', 'true');
+  const w = Number(weight) || 0;
+  // The bells grow with the square root of the load, so a light dumbbell and
+  // a heavy one look different without the heavy one outgrowing the row.
+  const unit = state.profile.units === 'kg' ? 1 : 0.45;
+  const h = Math.max(16, Math.min(50, 16 + Math.sqrt(Math.max(0, w) * unit) * 7));
+  const ok = E.dumbbellPlan(w, E.incrementFor('dumbbell', state.profile.increments, state.profile.rounding)).ok;
+  const fill = ok ? '#3e7bfa' : '#8a8a90';
+  const bell = (x) => `<rect x="${x}" y="${30 - h / 2}" width="11" height="${h}" rx="3.5" fill="${fill}"/>`
+    + `<rect x="${x + 11}" y="${30 - h / 4}" width="4" height="${h / 2}" rx="1.5" fill="${fill}" opacity="0.75"/>`;
+  wrap.innerHTML = '<svg viewBox="0 0 90 60" width="90" height="60">'
+    + `<rect x="26" y="27" width="38" height="6" rx="3" fill="#4a4a4f"/>`
+    + bell(15) + `<g transform="translate(90,0) scale(-1,1)">${bell(15)}</g>`
+    + '</svg>';
+  return wrap;
+}
+
+/* A selectorised stack, drawn top down: the plates above the pin are the ones
+   that come up, so the lower the pin the more weight. The pin itself is the
+   peg on the right of the last selected plate. */
+function stackGraphic(weight) {
+  const wrap = el('div', 'barbell stack');
+  wrap.setAttribute('aria-hidden', 'true');
+  const plan = E.stackPlan(weight, state.profile.stackStep);
+  const ROWS = 11;
+  const shown = Math.min(plan.pin, ROWS);
+  let rows = '';
+  for (let i = 0; i < ROWS; i++) {
+    const on = i < shown;
+    rows += `<rect x="20" y="${3 + i * 5}" width="40" height="3.6" rx="1.2" `
+      + `fill="${on ? (plan.ok ? '#3e7bfa' : '#8a8a90') : '#2e2e33'}"/>`;
+  }
+  // The pin sits under the last selected plate; a stack deeper than the
+  // drawing gets an arrow instead, and the sheet gives the real number.
+  const deeper = plan.pin > ROWS;
+  const pinY = 3 + Math.max(0, shown - 1) * 5 + 1.8;
+  const pin = plan.pin === 0 ? ''
+    : deeper ? `<path d="M64 ${pinY - 4} l5 5 l-5 5 z" fill="#f5c451"/>`
+      : `<rect x="62" y="${pinY - 1.6}" width="12" height="3.2" rx="1.6" fill="#f5c451"/>`
+        + `<circle cx="76" cy="${pinY}" r="2.6" fill="#f5c451"/>`;
+  wrap.innerHTML = '<svg viewBox="0 0 90 60" width="90" height="60">'
+    + '<rect x="37" y="0" width="6" height="58" rx="3" fill="#3a3a3f"/>'
+    + rows + pin + '</svg>';
+  return wrap;
 }
 
 /** Bar, collar and plates for one side, coloured by plate size. */
@@ -1872,7 +2002,7 @@ function openLiftSetSheet(o) {
   const isRepOut = prescribed.kind === 'repout';
   const prev = previousSet(liftId, week, index);
   const count = setCountFor(liftId, week);
-  const step = Number(state.profile.rounding) || 2.5;
+  const step = stepFor(liftId);
 
   openSetEditor({
     eyebrow: isRepOut || prescribed.kind === 'rir' ? 'Last set' : (prescribed.kind === 'extra' ? 'Extra set' : `Set ${prescribed.index} of ${count}`),
@@ -1892,7 +2022,7 @@ function openLiftSetSheet(o) {
       prev ? { label: `Last ${fmtNum(prev.weight)}`, value: prev.weight } : null,
       { label: `+${fmtNum(step * 2)}`, delta: step * 2 }
     ].filter(Boolean),
-    plates: true,
+    loading: implementOf(liftId),
     reps: logged.reps ?? (isRepOut ? null : prescribed.targetReps ?? null),
     targetReps: prescribed.targetReps,
     repOut: isRepOut ? { liftId, week, target: plan.effectiveRepOut } : null,
@@ -2211,7 +2341,7 @@ function openSetEditor(cfg) {
     }
     if (!cfg.repOut && !cfg.rir) wBox.appendChild(chips);
     const platesLine = el('div', 'editor-foot');
-    if (cfg.plates && !cfg.repOut && !cfg.rir) wBox.appendChild(platesLine);
+    if (cfg.loading && E.IMPLEMENT_GRAPHIC[cfg.loading] && !cfg.repOut && !cfg.rir) wBox.appendChild(platesLine);
     panel.appendChild(wBox);
 
     // Reps
@@ -2291,12 +2421,7 @@ function openSetEditor(cfg) {
 
     function paint() {
       wOut.innerHTML = `${fmtNum(weight)}<small> ${esc(state.profile.units)}</small>`;
-      if (cfg.plates) {
-        const p = E.platesFor(weight, state.profile.barWeight, state.profile.plates);
-        platesLine.textContent = weight <= state.profile.barWeight
-          ? 'Bar only'
-          : `Per side: ${p.plates.join(' + ') || '—'}${p.ok ? '' : ` (+${p.leftover} unloadable)`}`;
-      }
+      if (cfg.loading) platesLine.textContent = loadingDetail(weight, cfg.loading);
       repBtns.forEach((b, i) => b.setAttribute('aria-pressed', reps === first + i ? 'true' : 'false'));
       if (cfg.repOut) {
         if (reps == null) {
@@ -2305,7 +2430,7 @@ function openSetEditor(cfg) {
           const tm = trainingMax(cfg.repOut.liftId, cfg.repOut.week);
           const next = E.nextTrainingMax({
             trainingMax: tm, week: cfg.repOut.week, repsAchieved: reps,
-            repOutTarget: cfg.repOut.target, rounding: state.profile.rounding
+            repOutTarget: cfg.repOut.target, rounding: stepFor(cfg.repOut.liftId)
           });
           const d = reps - cfg.repOut.target;
           const verdict = d > 0 ? `Beat target by ${d}` : d === 0 ? 'Hit target' : `Missed target by ${-d}`;
@@ -3890,7 +4015,7 @@ function setUnits(v) {
     // them. Say so rather than quietly turning a 100 kg max into 100 lb.
     openConfirmSheet(`Switch to ${v}?`,
       `Training maxes and logged weights keep their numbers and are just relabelled ${v}. `
-      + 'Re-enter your starting maxes in the new unit afterwards. Bar, plates and rounding reset to the usual for ' + v + '.',
+      + 'Re-enter your starting maxes in the new unit afterwards. Bar, plates and the jump each implement loads in reset to the usual for ' + v + '.',
       () => applyUnits(v), `Switch to ${v}`);
     return;
   }
@@ -3900,6 +4025,8 @@ function setUnits(v) {
 function applyUnits(v) {
   state.profile.units = v;
   state.profile.rounding = v === 'kg' ? 2.5 : 5;
+  state.profile.increments = { ...E.DEFAULT_INCREMENTS[v === 'kg' ? 'kg' : 'lb'] };
+  state.profile.stackStep = E.DEFAULT_STACK_STEP[v === 'kg' ? 'kg' : 'lb'];
   state.profile.barWeight = v === 'kg' ? 20 : 45;
   state.profile.plates = v === 'kg' ? [25, 20, 15, 10, 5, 2.5, 1.25] : [45, 35, 25, 10, 5, 2.5];
   save();
@@ -4271,6 +4398,31 @@ function balanceCard() {
   return card;
 }
 
+/*
+ * The implement button on a lift row. Changing it changes the smallest jump
+ * the lift is rounded to, so every weight derived from it is recomputed.
+ */
+function implementButton(liftId) {
+  const lift = state.config.lifts[liftId];
+  const current = implementOf(liftId);
+  const b = btn('nv-impl', `${E.IMPLEMENT_LABELS[current]} · ${fmtWeight(stepFor(liftId))} steps`, () => {
+    const items = E.IMPLEMENTS.filter((i) => i !== 'bodyweight').map((i) => ({
+      value: i,
+      label: E.IMPLEMENT_LABELS[i],
+      sub: `${fmtWeight(E.incrementFor(i, state.profile.increments, state.profile.rounding))} steps`
+    }));
+    pickerSheet(`${lift.name} · loaded with`, items, current, (v) => {
+      lift.implement = v;
+      invalidateTm();
+      save();
+      render();
+    }, 'Sets the smallest jump this lift is rounded to, and the loading graphic on each set. '
+      + 'Change the steps themselves under Bar and plates.');
+  });
+  b.setAttribute('aria-label', `${lift.name}: loaded with ${E.IMPLEMENT_LABELS[current]}. Change`);
+  return b;
+}
+
 /** Step 2: each lift slot, the exercise that fills it and its starting max. */
 function liftsCard(title) {
   const card = settingsCard(title);
@@ -4294,7 +4446,7 @@ function liftsCard(title) {
             note: bw ? 'Reps you can do for 3 sets: somewhat hard, still comfortable. Nothing leaves it out.'
               : 'A weight you can lift for 3 sets of 8 that still feels fairly comfortable. Nothing leaves it out.',
             value: lift.startTm || (bw ? 5 : 20),
-            step: bw ? 1 : Number(state.profile.rounding) || 2.5,
+            step: bw ? 1 : stepFor(id),
             jumps: bw ? [-2, -1, 1, 2] : [-10, -5, 5, 10],
             unit: bw ? 'reps' : state.profile.units,
             clearLabel: lift.startTm ? 'Leave this exercise out' : null,
@@ -4310,6 +4462,7 @@ function liftsCard(title) {
         });
         tog.setAttribute('aria-label', `${lift.name}: switch to ${bw ? 'weighted' : 'bodyweight'}`);
         row.appendChild(tog);
+        if (!bw) row.appendChild(implementButton(id));
         card.appendChild(row);
         continue;
       }
@@ -4318,7 +4471,7 @@ function liftsCard(title) {
           title: `${lift.name} · starting max`,
           note: 'Start low. The program corrects it within a couple of weeks. No max leaves the lift out.',
           value: lift.startTm || (E.isMainLift(id) ? 60 : 40),
-          step: Number(state.profile.rounding) || 2.5,
+          step: stepFor(id),
           jumps: [-10, -5, 5, 10],
           unit: state.profile.units,
           clearLabel: lift.startTm ? 'Leave this lift out' : null,
@@ -4328,6 +4481,7 @@ function liftsCard(title) {
       });
       tm.setAttribute('aria-label', `${lift.name} training max`);
       row.appendChild(tm);
+      row.appendChild(implementButton(id));
       card.appendChild(row);
     }
   };
@@ -4586,7 +4740,14 @@ function openAlternativesSheet(liftId) {
   pickerSheet(`${slot.slot}`, items, lift.name, (name) => {
     if (name === lift.name) return;
     const hadData = cycleSessions().some((c) => c.session.lifts?.[liftId]?.sets?.some((x) => x.done));
-    const apply = () => { lift.name = name; save(); render(); };
+    const apply = () => {
+      lift.name = name;
+      // A different exercise is loaded differently; the guess starts over.
+      lift.implement = E.implementFromName(name, !!lift.bodyweight);
+      invalidateTm();
+      save();
+      render();
+    };
     if (hadData) {
       openConfirmSheet(`Switch to ${name}?`,
         `Your logged ${lift.name} sets stay in this slot's history, and the training max carries on from them. `
@@ -4697,6 +4858,41 @@ function openPlanAccessorySheet(dayIndex, index) {
   });
 }
 
+/*
+ * One row per implement: the smallest jump each can load. The barbell row
+ * also writes `profile.rounding`, which is what anything not tied to a single
+ * lift still rounds to (the max estimator, a heavy single).
+ */
+function incrementRows(card, invalidate) {
+  const unit = state.profile.units === 'kg' ? 'kg' : 'lb';
+  const hints = {
+    barbell: 'Smallest pair of plates you have',
+    dumbbell: 'Step between dumbbells on the rack',
+    machine: 'Smallest plate on the stack',
+    cable: 'Smallest plate on the stack'
+  };
+  card.appendChild(el('div', 'eyebrow', 'Smallest jump you can load'));
+  for (const implement of E.IMPLEMENTS) {
+    if (implement === 'bodyweight') continue;
+    card.appendChild(formRow(E.IMPLEMENT_LABELS[implement], stepper(
+      E.incrementFor(implement, state.profile.increments, state.profile.rounding), {
+        step: unit === 'kg' ? 0.5 : 1, min: 0.5, max: 10,
+        fmt: (v) => `${fmtNum(v)} ${state.profile.units}`,
+        onChange: (v) => {
+          state.profile.increments = { ...state.profile.increments, [implement]: v };
+          if (implement === 'barbell') state.profile.rounding = v;
+          if (invalidate) invalidateTm();
+          save();
+        }
+      }), hints[implement]));
+  }
+  card.appendChild(formRow('Stack plate', stepper(state.profile.stackStep, {
+    step: unit === 'kg' ? 0.5 : 1, min: 1, max: 25,
+    fmt: (v) => `${fmtNum(v)} ${state.profile.units}`,
+    onChange: (v) => { state.profile.stackStep = v; save(); }
+  }), 'Only used to work out where the pin goes'));
+}
+
 /** Training days per week and the weekday each one falls on. */
 function weekCard(title) {
   const card = settingsCard(title);
@@ -4706,11 +4902,7 @@ function weekCard(title) {
       state.config.schedule[i] || '', (v) => { state.config.schedule[i] = v; save(); render(); })));
   });
   card.appendChild(formRow('Units', segmentedControl([{ label: 'kg', value: 'kg' }, { label: 'lb', value: 'lb' }], state.profile.units, setUnits)));
-  card.appendChild(formRow('Rounding', stepper(state.profile.rounding, {
-    step: state.profile.units === 'kg' ? 1.25 : 2.5, min: 0.5, max: 10,
-    fmt: (v) => `${fmtNum(v)} ${state.profile.units}`,
-    onChange: (v) => { state.profile.rounding = v; save(); }
-  }), 'Smallest jump you can load'));
+  incrementRows(card, false);
   card.appendChild(formRow('Sets per exercise', stepper(state.config.sets, {
     step: 1, min: 2, max: 8,
     onChange: (v) => { state.config.sets = v; save(); render(); }
@@ -4989,11 +5181,7 @@ function renderSettings(root) {
 
   const gear = settingsCard('Bar and plates');
   gear.appendChild(formRow('Units', segmentedControl([{ label: 'kg', value: 'kg' }, { label: 'lb', value: 'lb' }], state.profile.units, setUnits)));
-  gear.appendChild(formRow('Rounding', stepper(state.profile.rounding, {
-    step: state.profile.units === 'kg' ? 1.25 : 2.5, min: 0.5, max: 10,
-    fmt: (v) => `${fmtNum(v)} ${state.profile.units}`,
-    onChange: (v) => { state.profile.rounding = v; invalidateTm(); save(); }
-  })));
+  incrementRows(gear, true);
   gear.appendChild(formRow('Bar weight', stepper(state.profile.barWeight, {
     step: state.profile.units === 'kg' ? 2.5 : 5, min: 0, max: 50,
     fmt: (v) => `${fmtNum(v)} ${state.profile.units}`,
@@ -5545,6 +5733,67 @@ function openRestoreSheet() {
   });
 }
 
+/** How to make this weight, for whatever the lift is loaded with. */
+function openLoadSheet(weight, implement, liftName) {
+  if (implement === 'dumbbell') return openDumbbellSheet(weight, liftName);
+  if (implement === 'machine' || implement === 'cable') return openStackSheet(weight, liftName);
+  return openPlateSheet(weight, liftName);
+}
+
+/* Dumbbells: the number is per hand, so the only thing to check is that the
+   rack can make it. */
+function openDumbbellSheet(weight, liftName) {
+  openSheet(`Dumbbells · ${liftName}`, (panel) => {
+    const step = E.incrementFor('dumbbell', state.profile.increments, state.profile.rounding);
+    const plan = E.dumbbellPlan(weight, step);
+    panel.appendChild(el('div', 'sheet-lead', `${fmtWeight(weight)} in each hand.`));
+    const box = el('div', 'db-sheet');
+    box.appendChild(dumbbellGraphic(weight));
+    const num = el('div', 'db-num');
+    num.innerHTML = `<b>${fmtNum(weight)}</b><span>${esc(state.profile.units)} per hand</span>`;
+    box.appendChild(num);
+    panel.appendChild(box);
+    panel.appendChild(el('div', 'card-note', `Both hands: ${fmtWeight(weight * 2)} in total. `
+      + `Your rack steps in ${fmtWeight(step)}.`));
+    if (!plan.ok) {
+      const warn = el('div', 'notice warn');
+      warn.textContent = `${fmtWeight(weight)} is not a step your rack makes. `
+        + `The nearest is ${fmtWeight(plan.nearest)}.`;
+      panel.appendChild(warn);
+    }
+  });
+}
+
+/* A machine or cable stack: which plate the pin goes in. Counting runs from
+   the top, so a lower pin means more weight. */
+function openStackSheet(weight, liftName) {
+  openSheet(`Stack · ${liftName}`, (panel) => {
+    const plan = E.stackPlan(weight, state.profile.stackStep);
+    panel.appendChild(el('div', 'sheet-lead', plan.pin === 0
+      ? `${fmtWeight(weight)}: nothing on the stack.`
+      : `${fmtWeight(weight)}: pin in plate ${plan.pin}, counting down from the top.`));
+    const col = el('div', 'stack-sheet');
+    const ROWS = Math.max(plan.pin + 2, 8);
+    for (let i = 1; i <= ROWS; i++) {
+      const row = el('div', `stack-row${i <= plan.pin ? ' on' : ''}${i === plan.pin ? ' pinned' : ''}`);
+      row.innerHTML = `<span class="stack-plate">${i}</span>`
+        + `<span class="stack-weight">${fmtNum(i * plan.step)}</span>`
+        + (i === plan.pin ? '<span class="stack-pin" aria-hidden="true"></span>' : '');
+      col.appendChild(row);
+    }
+    panel.appendChild(col);
+    panel.appendChild(el('div', 'card-note', `Worked out from a ${fmtWeight(plan.step)} plate. `
+      + 'Stacks vary and some start loaded, so trust the numbers printed on the machine '
+      + 'over the plate count: the weight is what matters, not the position.'));
+    if (!plan.ok) {
+      const warn = el('div', 'notice warn');
+      warn.textContent = `${fmtWeight(weight)} is between plates. The nearest the stack makes is `
+        + `${fmtWeight(plan.nearest)} at plate ${plan.pin}.`;
+      panel.appendChild(warn);
+    }
+  });
+}
+
 function openPlateSheet(weight, liftName) {
   openSheet(`Plates · ${liftName}`, (panel) => {
     const result = E.platesFor(weight, state.profile.barWeight, state.profile.plates);
@@ -5577,8 +5826,8 @@ function openSingleSheet(week, dayIndex, liftId) {
     title: 'Heavy single at RPE 8',
     note: 'Optional. Work up to a single with about 2 reps left in the tank. This week\'s training max '
       + 'and working weights then follow how you are moving today.',
-    value: entry.single8 || mroundSafe(trainingMax(liftId, week) * (Number(state.config.singleAt8Pct) || 0.9)),
-    step: Number(state.profile.rounding) || 2.5,
+    value: entry.single8 || mroundSafe(trainingMax(liftId, week) * (Number(state.config.singleAt8Pct) || 0.9), liftId),
+    step: stepFor(liftId),
     jumps: [-10, -5, 5, 10],
     unit: state.profile.units,
     footer: preview,
@@ -5592,8 +5841,8 @@ function openSingleSheet(week, dayIndex, liftId) {
   });
 }
 
-function mroundSafe(v) {
-  return E.mround(v, Number(state.profile.rounding) || 2.5);
+function mroundSafe(v, liftId) {
+  return E.mround(v, liftId ? stepFor(liftId) : Number(state.profile.rounding) || 2.5);
 }
 
 function openNoteSheet(week, dayIndex, liftId) {
