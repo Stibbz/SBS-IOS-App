@@ -120,7 +120,8 @@
     toState() { return this.state; }
     exportAll() { return { demo: true, state: this.state }; }
     async importAll() { throw new Error('Import is off in the demo.'); }
-    async wipeLocal() { this.state = build(this.defaults); }
+    // Reset starts from scratch, as on a new phone, so setup and every program can be tried.
+    async wipeLocal() { this.state = JSON.parse(JSON.stringify(this.defaults)); }
     async setServerUrl(url) { this.serverUrl = ''; }
     async testServer() { throw new Error('The demo has no server.'); }
   }
