@@ -1918,10 +1918,64 @@ function plannedDate(week, dayIndex) {
   return d;
 }
 
+/** Days between one training day and the next, from the weekday spacing. */
+function dayGap(fromDay, toDay) {
+  const wd = (i) => {
+    const x = WEEKDAYS.indexOf(state.config.schedule[i]);
+    return x < 0 ? Math.min(6, i * 2) : x;
+  };
+  return ((wd(toDay) - wd(fromDay) + 7) % 7) || 7;
+}
+
+const slotIndex = (week, dayIndex) => (week - 1) * days().length + dayIndex;
+
+/**
+ * When a workout happens: the day it was done if it was, otherwise a date
+ * projected forward from the most recent workout with the usual spacing, and
+ * never earlier than today. Following real life rather than the calendar
+ * means a missed week or a fast week does not leave every later date wrong.
+ * Null for a workout that was skipped over.
+ */
+function scheduleDate(week, dayIndex) {
+  const s = state.sessions[sessionKey(week, dayIndex)];
+  if (sessionStarted(week, dayIndex) || sessionDone(week, dayIndex)) {
+    const t = sessionTime(s);
+    if (t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d; }
+  }
+  const next = nextWorkout();
+  if (!next) return plannedDate(week, dayIndex);
+  const n = days().length;
+  const target = slotIndex(week, dayIndex);
+  const from = slotIndex(next.week, next.dayIndex);
+  if (target < from) return null;
+
+  // Anchor: the next workout's date.
+  let anchor = null;
+  let last = -1;
+  for (let i = from - 1; i >= 0; i--) {
+    const w = Math.floor(i / n) + 1;
+    const d = i % n;
+    const t = sessionTime(state.sessions[sessionKey(w, d)]);
+    if (t && (sessionDone(w, d) || sessionStarted(w, d))) { anchor = new Date(t); last = i; break; }
+  }
+  if (anchor) {
+    anchor.setHours(0, 0, 0, 0);
+    for (let i = last; i < from; i++) anchor.setDate(anchor.getDate() + dayGap(i % n, (i + 1) % n));
+  } else {
+    anchor = plannedDate(next.week, next.dayIndex) || startOfToday();
+  }
+  if (next.inProgress || anchor < startOfToday()) anchor = startOfToday();
+
+  const d = new Date(anchor);
+  for (let i = from; i < target; i++) d.setDate(d.getDate() + dayGap(i % n, (i + 1) % n));
+  return d;
+}
+
 /** "Sat 12 Dec" for a training day, from the plan; the weekday alone if undated. */
 function dayDateLabel(week, dayIndex) {
-  const d = plannedDate(week, dayIndex);
-  return d ? fmtDate(d) : (state.config.schedule[dayIndex] || '');
+  const d = scheduleDate(week, dayIndex);
+  if (d) return fmtDate(d);
+  return nextWorkout() ? 'skipped' : (state.config.schedule[dayIndex] || '');
 }
 
 function fmtDate(d, opts = { weekday: 'short', day: 'numeric', month: 'short' }) {
@@ -2100,7 +2154,7 @@ function renderHome(root) {
     root.appendChild(card);
   } else {
     const day = days()[next.dayIndex];
-    const when = whenLabel(plannedDate(next.week, next.dayIndex));
+    const when = whenLabel(scheduleDate(next.week, next.dayIndex));
     const top = el('div', 'next-top');
     top.appendChild(el('span', `tag ${next.inProgress ? 'main' : 'done'}`, next.inProgress ? 'IN PROGRESS' : when.tag));
     let planned = 0;
@@ -2150,7 +2204,7 @@ function renderHome(root) {
     const done = sessionDone(w, i);
     const isNext = next && next.week === w && next.dayIndex === i;
     const t = btn(`week-tile${isNext ? ' is-next' : ''}${done ? ' is-done' : ''}`, null, () => goToDay(w, i));
-    const date = plannedDate(w, i);
+    const date = scheduleDate(w, i);
     const stats = summariseSession(w, i);
     t.innerHTML = `<span class="muted">${esc(date ? fmtDate(date, { weekday: 'short' }) : (state.config.schedule[i] || ''))}</span>`
       + `<b>${esc(d.name)}</b>`
@@ -2360,7 +2414,7 @@ function renderSummary(root) {
   const next = nextWorkout();
   if (next && !(next.week === week && next.dayIndex === dayIndex)) {
     root.appendChild(el('h2', 'section-title', 'Next workout'));
-    const when = whenLabel(plannedDate(next.week, next.dayIndex));
+    const when = whenLabel(scheduleDate(next.week, next.dayIndex));
     const c = btn('card next-mini', null, () => goToDay(next.week, next.dayIndex));
     const names = days()[next.dayIndex].lifts.map((id) => state.config.lifts[id]?.name).join(', ');
     c.innerHTML = `<span class="muted small">${esc(when.tag === 'TODAY' ? 'Today' : when.tag.charAt(0) + when.tag.slice(1).toLowerCase())}${when.text ? ` · ${esc(when.text)}` : ''}</span>`
@@ -2475,12 +2529,20 @@ function renderLiftDetail(root) {
   if (hist.length) {
     root.appendChild(el('h2', 'section-title', 'History'));
     const hl = el('section', 'card list hist');
-    for (const h of hist) {
+    const key = `detail:${liftId}`;
+    const all = historyOpen.has(key);
+    for (const h of all ? hist : hist.slice(0, 6)) {
       hl.appendChild(historyRow({
         title: `Week ${h.week}`,
         when: h.at ? fmtDate(new Date(h.at)) : '',
         detail: setsText(h.sets),
         factor: h.factor
+      }));
+    }
+    if (hist.length > 6) {
+      hl.appendChild(btn('link-btn block', all ? 'Show less' : `Show all ${hist.length} weeks`, () => {
+        if (all) historyOpen.delete(key); else historyOpen.add(key);
+        render();
       }));
     }
     root.appendChild(hl);
@@ -2637,7 +2699,9 @@ function lineChart(values, { mini = false, axis = false, wide = false } = {}) {
   }
   svg += `<polygon class="band" points="${band}"/>`
     + `<polyline class="line" points="${line}"/>`
-    + pts.map(([x, y]) => `<circle class="dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${dotR}"/>`).join('');
+    // A dot per point reads as beads past a dozen; then only the latest.
+    + (values.length > 12 ? pts.slice(-1) : pts)
+      .map(([x, y]) => `<circle class="dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${values.length > 12 ? 3.5 : dotR}"/>`).join('');
   const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   node.setAttribute('class', `chart${mini ? ' mini' : ''}`);
   node.setAttribute('viewBox', `0 0 ${w} ${h}`);
