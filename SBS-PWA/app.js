@@ -508,6 +508,7 @@ function render() {
   if (view === 'home') renderHome(root);
   else if (view === 'summary') renderSummary(root);
   else if (view === 'lift') renderLiftDetail(root);
+  else if (view === 'history') renderHistory(root);
   else if (view === 'today') renderToday(root);
   else if (view === 'exercise') renderExercisePage(root);
   else if (view === 'program') renderProgram(root);
@@ -540,7 +541,7 @@ function renderNav() {
     const b = btn(null, null, () => { view = id; primeAudio(); render(); window.scrollTo(0, 0); });
     b.innerHTML = icon + `<span>${label}</span>`;
     const here = view === id
-      || (id === 'home' && ['today', 'exercise', 'summary'].includes(view))
+      || (id === 'home' && ['today', 'exercise', 'summary', 'history'].includes(view))
       || (id === 'progress' && view === 'lift');
     b.setAttribute('aria-current', here ? 'page' : 'false');
     nav.appendChild(b);
@@ -2171,39 +2172,83 @@ function renderHome(root) {
   }
 
   // Recent workouts
-  const recent = [];
+  const recent = loggedWorkouts();
+  if (recent.length) {
+    const head = el('div', 'section-row');
+    head.appendChild(el('h2', 'section-title', 'Recent workouts'));
+    if (recent.length > 5) head.appendChild(btn('link-btn', `All ${recent.length}`, () => { view = 'history'; render(); window.scrollTo(0, 0); }));
+    root.appendChild(head);
+    root.appendChild(workoutList(recent.slice(0, 5)));
+  }
+}
+
+/** Every workout with something logged, newest first. */
+function loggedWorkouts() {
+  const out = [];
   for (const [key, s] of Object.entries(state.sessions)) {
     const [wk, d] = key.split('-').map(Number);
     if (!days()[d] || !sessionStarted(wk, d)) continue;
-    recent.push({ week: wk, dayIndex: d, at: sessionTime(s) || 0 });
+    out.push({ week: wk, dayIndex: d, at: sessionTime(s) || 0 });
   }
-  recent.sort((a, b) => (b.week - a.week) || (b.dayIndex - a.dayIndex));
-  if (recent.length) {
-    root.appendChild(el('h2', 'section-title', 'Recent workouts'));
-    const list = el('section', 'card list');
-    for (const r of recent.slice(0, 5)) {
-      const st = summariseSession(r.week, r.dayIndex);
-      const row = btn('list-row', null, () => openSummary(r.week, r.dayIndex));
-      const text = el('span', 'grow');
-      const vol = st.volume >= 1000 ? `${(st.volume / 1000).toFixed(1)} t` : `${Math.round(st.volume)} ${state.profile.units}`;
-      text.innerHTML = `<b>${esc(days()[r.dayIndex].name)} · Week ${r.week}</b><span>${st.setsDone} sets · ${vol}${st.duration !== '—' ? ` · ${st.duration}` : ''}</span>`;
-      row.appendChild(text);
-      row.appendChild(el('span', 'list-mid', r.at ? fmtDate(new Date(r.at), { weekday: 'short', day: 'numeric', month: 'short' }) : ''));
-      const chev = el('span', 'list-chev');
-      chev.innerHTML = ICONS.next;
-      row.appendChild(chev);
-      list.appendChild(row);
-    }
-    root.appendChild(list);
+  return out.sort((a, b) => (b.week - a.week) || (b.dayIndex - a.dayIndex));
+}
+
+function renderHistory(root) {
+  const bar = el('div', 'topbar');
+  const back = btn('round-btn', null, () => { view = 'home'; render(); window.scrollTo(0, 0); });
+  back.innerHTML = ICONS.back;
+  back.setAttribute('aria-label', 'Back home');
+  bar.appendChild(back);
+  bar.appendChild(el('span', 'spacer'));
+  bar.appendChild(syncPillButton());
+  root.appendChild(bar);
+  const head = el('div', 'page-head');
+  head.appendChild(el('div', 'page-eyebrow', 'Every logged session'));
+  head.appendChild(el('h1', null, 'Workouts'));
+  root.appendChild(head);
+  const all = loggedWorkouts();
+  if (!all.length) { root.appendChild(el('div', 'empty', 'Nothing logged yet.')); return; }
+  let week = null;
+  let chunk = [];
+  const flush = () => {
+    if (!chunk.length) return;
+    root.appendChild(el('h2', 'section-title', `Week ${week}${E.isDeloadWeek(week) ? ' · deload' : ''}`));
+    root.appendChild(workoutList(chunk));
+    chunk = [];
+  };
+  for (const r of all) {
+    if (r.week !== week) { flush(); week = r.week; }
+    chunk.push(r);
   }
+  flush();
+}
+
+function workoutList(rows) {
+  const list = el('section', 'card list');
+  for (const r of rows) {
+    const st = summariseSession(r.week, r.dayIndex);
+    const row = btn('list-row', null, () => openSummary(r.week, r.dayIndex));
+    const text = el('span', 'grow');
+    const vol = st.volume >= 1000 ? `${(st.volume / 1000).toFixed(1)} t` : `${Math.round(st.volume)} ${state.profile.units}`;
+    text.innerHTML = `<b>${esc(days()[r.dayIndex].name)} · Week ${r.week}</b><span>${st.setsDone} sets · ${vol}${st.duration !== '—' ? ` · ${st.duration}` : ''}</span>`;
+    row.appendChild(text);
+    row.appendChild(el('span', 'list-mid', r.at ? fmtDate(new Date(r.at), { weekday: 'short', day: 'numeric', month: 'short' }) : ''));
+    const chev = el('span', 'list-chev');
+    chev.innerHTML = ICONS.next;
+    row.appendChild(chev);
+    list.appendChild(row);
+  }
+  return list;
 }
 
 /* ---------- After the workout ------------------------------------------- */
 
 let summaryKey = null;
+let summaryReturn = 'home';
 
 function openSummary(week, dayIndex) {
   summaryKey = { week, dayIndex };
+  summaryReturn = view === 'history' ? 'history' : 'home';
   view = 'summary';
   render();
   window.scrollTo(0, 0);
@@ -2217,9 +2262,9 @@ function renderSummary(root) {
   const stats = summariseSession(week, dayIndex);
 
   const bar = el('div', 'topbar');
-  const back = btn('round-btn', null, () => { view = 'home'; render(); window.scrollTo(0, 0); });
+  const back = btn('round-btn', null, () => { view = summaryReturn; render(); window.scrollTo(0, 0); });
   back.innerHTML = ICONS.back;
-  back.setAttribute('aria-label', 'Back home');
+  back.setAttribute('aria-label', 'Back');
   bar.appendChild(back);
   bar.appendChild(el('span', 'spacer'));
   bar.appendChild(syncPillButton());
@@ -2317,7 +2362,7 @@ function renderSummary(root) {
   notes.onchange = () => { session.notes = notes.value; save(); };
   root.appendChild(notes);
 
-  root.appendChild(btn('btn cta', 'Done', () => { view = 'home'; render(); window.scrollTo(0, 0); }));
+  root.appendChild(btn('btn cta', 'Done', () => { view = summaryReturn; render(); window.scrollTo(0, 0); }));
   if (session.finishedAt) {
     root.appendChild(btn('btn ghost', 'Reopen this workout', () => {
       session.finishedAt = null;
