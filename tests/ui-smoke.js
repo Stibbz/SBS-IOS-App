@@ -255,6 +255,45 @@ const ok = (cond, label) => {
     state.sessions = saved; state.config.lifts.nPec1.startTm = null; chooseProgram(before); invalidateTm();
     return r;
   }), 'Novice: 3×8 to 4×8, a miss repeats, +10% after 5×12');
+  // Skipped sets: too hard scores as the workbook's miss, out of time holds the max
+  ok(await page.evaluate(() => {
+    const before = programId();
+    const saved = state.sessions;
+    const run = (pid, mutate) => {
+      chooseProgram(pid); state.sessions = {};
+      state.config.lifts.squat.startTm = 100; invalidateTm();
+      const d = dayIndexFor('squat');
+      const plan = liftPlan('squat', 1);
+      const entry = { sets: plan.sets.map((x) => ({ weight: x.weight, reps: x.targetReps, done: true, at: 1 })) };
+      ensureSession(1, d).lifts.squat = entry;
+      mutate(entry); invalidateTm();
+      return Math.round(trainingMax('squat', 2) * 1000) / 1000;
+    };
+    const skipLast = (reason) => (e) => { const l = e.sets[e.sets.length - 1]; Object.assign(l, { done: false, reps: null, skipped: true }); e.missReason = reason; };
+    const r = {
+      hypHard: run('hypertrophy', skipLast('hard')), hypTime: run('hypertrophy', skipLast('time')),
+      rirHard: run('rir', skipLast('hard')), rirTime: run('rir', skipLast('time')),
+      novHard: (() => { chooseProgram('novice'); state.sessions = {}; state.config.lifts.nPec1.startTm = 40; invalidateTm();
+        const p = liftPlan('nPec1', 1); const e = { sets: p.sets.map((x) => ({ weight: x.weight, reps: x.targetReps, done: true, at: 1 })), missReason: 'hard' };
+        Object.assign(e.sets[2], { done: false, skipped: true }); ensureSession(1, dayIndexFor('nPec1')).lifts.nPec1 = e; invalidateTm();
+        const n = liftPlan('nPec1', 2); state.config.lifts.nPec1.startTm = null; return `${n.sets.length}x${n.normalReps}@${n.weight}`; })()
+    };
+    state.sessions = saved; chooseProgram(before); invalidateTm();
+    window.__skip = r;
+    return r.hypHard === 95 && r.hypTime === 100 && r.rirHard === 98 && r.rirTime === 100 && r.novHard === '3x8@40';
+  }), 'Skip: too hard -5% (rep out) / -2% (RIR, 1 set short) / Novice repeats; out of time holds');
+  // The set due now has a Skip button; skipping a lift's set asks why
+  await page.evaluate(() => { const n = nextWorkout(); goToDay(n.week, n.dayIndex); });
+  await page.evaluate(() => { const it = nextItem(dayItems(currentWeek(), activeDay)); if (it) openItem(it.key); });
+  if (await page.locator('text=Skip warm-up').count()) await page.locator('text=Skip warm-up').first().click();
+  const skipBtn = page.locator('.set-skip').first();
+  ok(await skipBtn.count() === 1, 'The due set offers Skip');
+  if (await skipBtn.count()) {
+    for (let i = 0; i < 8 && !(await page.locator('.sheet .reason-btn').count()); i++) await page.locator('.set-skip').first().click();
+    ok(await page.locator('.sheet .reason-btn').count() === 2, 'Skipping through a program lift asks: too hard or out of time');
+    await page.locator('.sheet .reason-btn').nth(1).click();
+    await page.evaluate(() => { view = 'home'; render(); });
+  }
   // Every ready program renders home, workout, progress and plan without errors
   for (const id of await page.evaluate(() => E.PROGRAM_LIST.filter((x) => x.ready).map((x) => x.id))) {
     await page.evaluate((pid) => { chooseProgram(pid); for (const v of ['home', 'today', 'progress', 'plan', 'settings']) { view = v; render(); } }, id);

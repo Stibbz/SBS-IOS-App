@@ -200,6 +200,8 @@ function cappedRirFor(liftId, week) {
  */
 const tmCache = new Map();
 const isNovice = () => E.PROGRAMS[programId()].style === 'novice';
+/** A set is dealt with once it is ticked or skipped; only ticked sets count as lifted. */
+const handled = (x) => !!(x && (x.done || x.skipped));
 const isBodyweight = (liftId) => isNovice() && !!state.config.lifts[liftId]?.bodyweight;
 
 /**
@@ -286,6 +288,11 @@ function repOutResult(liftId, week) {
   const count = setCountFor(liftId, week);
   const last = entry.sets[count - 1];
   const reps = Number(last?.reps);
+  if (!last?.done && entry.missReason === 'hard') {
+    // Too hard to do the last set: scored as zero reps, the bottom row of the table.
+    const adj = E.trainingMaxAdjustment(0, effectiveTarget);
+    return { kind: 'repout', reps: 0, nominalTarget, effectiveTarget, cap, factor: adj.factor, label: 'Last set not done: too hard', text: 'Last set not done, too hard' };
+  }
   if (!last?.done || !(reps > 0)) return null;
 
   const adj = E.trainingMaxAdjustment(reps, effectiveTarget);
@@ -305,7 +312,10 @@ function lastSetRirResult(liftId, week, entry) {
   const last = entry.sets[goal - 1];
   const rir = last?.done && last.rir != null ? Number(last.rir) : null;
   const finished = !!state.sessions[sessionKey(week, liftDayIn(week, liftId))]?.finishedAt;
-  if (rir == null && !(finished && done > 0 && done < goal)) return null;
+  // Out of time: left as if blank, so the max holds. Too hard: scored on the shortfall.
+  if (done < goal && entry.missReason === 'time') return null;
+  const scored = done < goal && (entry.missReason === 'hard' || (finished && done > 0));
+  if (rir == null && !scored) return null;
   const adj = E.lastSetRirAdjustment({ setsCompleted: done, setGoal: goal, rir, rirTarget: plan.rirTarget });
   return {
     kind: 'rir', reps: Number(last?.reps) || null, nominalTarget: plan.normalReps, effectiveTarget: plan.normalReps,
@@ -321,7 +331,8 @@ function lastSetRirResult(liftId, week, entry) {
 function setsToRirResult(liftId, week, entry) {
   const done = entry.sets.filter((x) => x.done).length;
   const finished = !!state.sessions[sessionKey(week, liftDayIn(week, liftId))]?.finishedAt;
-  if (!(Number(entry.cutoffAt) > 0) && !(finished && done > 0)) return null;
+  if (!(Number(entry.cutoffAt) > 0) && entry.missReason === 'time') return null;
+  if (!(Number(entry.cutoffAt) > 0) && !(finished && done > 0) && entry.missReason !== 'hard') return null;
   const n = Number(entry.cutoffAt) > 0 ? Number(entry.cutoffAt) : done;
   const range = E.PROGRAMS[programId()].setRange;
   const adj = E.setsToRirAdjustment(n);
@@ -983,18 +994,18 @@ function dayItems(week, dayIndex) {
   const items = days()[dayIndex].lifts.map((liftId) => {
     const entry = ensureLiftEntry(week, dayIndex, liftId);
     const total = setCountFor(liftId, week);
-    const done = entry.sets.slice(0, total).filter((s) => s.done).length;
+    const done = entry.sets.slice(0, total).filter(handled).length;
     return { key: `lift:${liftId}`, kind: 'lift', liftId, name: state.config.lifts[liftId]?.name || liftId, color: LIFT_COLOR[liftId] || 'blue', done, total };
   });
   const ub = session.upperBack;
   if (upperBackOn() || ub.name) items.push({
     key: 'ub', kind: 'ub', name: ub.name || 'Upper back', color: 'purple', holder: ub, optional: !ub.name,
-    done: ub.sets.filter((s) => s.done).length, total: ub.name ? ub.sets.length : 0
+    done: ub.sets.filter(handled).length, total: ub.name ? ub.sets.length : 0
   });
   session.accessories.forEach((acc, i) => {
     items.push({
       key: `acc:${i}`, kind: 'acc', index: i, name: acc.name || 'Accessory', color: 'teal', holder: acc,
-      done: acc.sets.filter((s) => s.done).length, total: acc.sets.length
+      done: acc.sets.filter(handled).length, total: acc.sets.length
     });
   });
   return items;
@@ -1292,6 +1303,8 @@ function freeCardBody(body, week, it) {
 
 function toggleFinish(week, dayIndex) {
   const session = ensureSession(week, dayIndex);
+  const missing = session.finishedAt ? [] : liftsNeedingReason(week, dayIndex);
+  if (missing.length) { openMissReasonSheet(week, dayIndex, missing, () => toggleFinish(week, dayIndex)); return; }
   session.finishedAt = session.finishedAt ? null : Date.now();
   if (session.finishedAt) {
     captureSessionHr(week, dayIndex);
@@ -1339,7 +1352,7 @@ function isDayComplete(week, dayIndex) {
   return day.lifts.every((liftId) => {
     const sets = session.lifts?.[liftId]?.sets || [];
     const want = setCountFor(liftId, week);
-    return sets.length >= want && sets.slice(0, want).every((s) => s.done);
+    return sets.length >= want && sets.slice(0, want).every(handled);
   });
 }
 
@@ -1617,15 +1630,15 @@ function previousSet(liftId, week, index) {
  * rep target, or the reps done), the big line is reps × weight, and the bar
  * on the right shows how to load it. Tapping the text opens the editor.
  */
-function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, platesFor, plateTitle }) {
+function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, onSkip, platesFor, plateTitle }) {
   const row = el('div', 'set');
   if (st) row.classList.add(`is-${st}`);
   if (repOut) row.classList.add('is-repout');
 
   // A logged set is locked: tapping it opens the editor (with Clear) rather
   // than silently undoing it.
-  const circle = btn('set-circle', null, st === 'done' ? onEdit : onTick);
-  circle.textContent = reps.circle;
+  const circle = btn('set-circle', null, st === 'done' || st === 'skipped' ? onEdit : onTick);
+  circle.textContent = st === 'skipped' ? '–' : reps.circle;
   circle.setAttribute('aria-label', st === 'done' ? `${label} done, tap to edit` : `Log ${label.toLowerCase()}`);
   row.appendChild(circle);
 
@@ -1636,7 +1649,14 @@ function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, p
   body.setAttribute('aria-label', `${label}: ${reps.text} reps at ${weight} ${state.profile.units}. Edit`);
   row.appendChild(body);
 
-  if (platesFor != null) {
+  // The set due now can be skipped, so a workout that went wrong can still be ticked through.
+  if (st === 'next' && onSkip) {
+    row.classList.add('has-skip');
+    const skip = btn('set-skip', 'Skip', onSkip);
+    skip.setAttribute('aria-label', `Skip ${label.toLowerCase()}`);
+    row.appendChild(skip);
+  }
+  if (platesFor != null && st !== 'skipped') {
     // The bar opens the plate breakdown, which also warns when your plates
     // cannot make the weight.
     const bar = btn('barbell-btn', null, () => openPlateSheet(platesFor, plateTitle || label));
@@ -1655,7 +1675,7 @@ function liftSetRow(o, claim) {
   const weight = logged.weight ?? prescribed.weight;
   const target = isRepOut ? `${prescribed.targetReps}+` : String(prescribed.targetReps ?? '—');
   const repsText = logged.reps != null ? String(logged.reps) : target;
-  const st = logged.done ? 'done' : (claim() ? 'next' : null);
+  const st = logged.done ? 'done' : logged.skipped ? 'skipped' : (claim() ? 'next' : null);
 
   const perSide = (weight - state.profile.barWeight) / 2;
   const prev = previousSet(liftId, week, index);
@@ -1664,7 +1684,7 @@ function liftSetRow(o, claim) {
   if (prev) subParts.push(`last ${prev.reps} × ${fmtNum(prev.weight)}`);
 
   return setRow({
-    label: isRepOut || isRir ? 'Last set' : prescribed.kind === 'extra' ? 'Extra set' : `Set ${prescribed.index}`,
+    label: `${isRepOut || isRir ? 'Last set' : prescribed.kind === 'extra' ? 'Extra set' : `Set ${prescribed.index}`}${logged.skipped ? ' · skipped' : ''}`,
     reps: { circle: logged.done ? String(logged.reps ?? '✓') : target, text: repsText },
     weight: fmtNum(weight),
     sub: isRir ? [`@ ${prescribed.targetRir} RIR${logged.rir != null ? ` · you rated ${logged.rir}` : ''}`, ...subParts].join(' · ') : subParts.join(' · '),
@@ -1673,6 +1693,7 @@ function liftSetRow(o, claim) {
     platesFor: weight,
     plateTitle: plan.liftName,
     onEdit: () => openLiftSetSheet(o),
+    onSkip: () => skipLiftSet(o),
     onTick: () => {
       primeAudio();
       // The last set's reps move the training max, so they are never guessed:
@@ -1721,6 +1742,7 @@ function completeLiftSet(o, weight, reps, rir) {
   logged.reps = reps;
   if (rir != null) logged.rir = rir;
   logged.done = true;
+  delete logged.skipped;
   logged.at = Date.now();
   const session = ensureSession(o.week, o.dayIndex);
   if (!session.startedAt) session.startedAt = Date.now();
@@ -1734,6 +1756,80 @@ function completeLiftSet(o, weight, reps, rir) {
   invalidateTm();
   advanceWorkout(o.week, o.dayIndex);
   render();
+}
+
+/**
+ * Skip the set that is due. Skipping a set of a program lift leaves it
+ * incomplete, so the app asks why, once per lift and workout: too hard counts
+ * as the workbook's missed-set result, out of time leaves the max where it was
+ * (the workbook's blank-cell case). Deload weeks move nothing, so no question.
+ */
+function skipLiftSet(o) {
+  const { entry, index, week, dayIndex, liftId } = o;
+  const logged = entry.sets[index] || (entry.sets[index] = { weight: null, reps: null, done: false, at: null });
+  logged.skipped = true;
+  save();
+  invalidateTm();
+  // Ask once the lift has nothing left to do, so skipping one set and lifting the rest asks nothing.
+  const want = setCountFor(liftId, week);
+  const rest = entry.sets.slice(0, want);
+  const over = rest.length >= want && rest.every(handled);
+  if (over && liftsNeedingReason(week, dayIndex).includes(liftId)) { openMissReasonSheet(week, dayIndex, [liftId]); return; }
+  advanceWorkout(week, dayIndex);
+  render();
+}
+
+/** What a reason does to a lift, in its program's words, for the sheet. */
+function missReasonEffect(reason) {
+  if (reason === 'time') return 'Your max stays where it was, as if this lift wasn\'t done this week.';
+  const style = E.PROGRAMS[programId()].style;
+  if (style === 'novice') return 'The program repeats this week\'s sets, reps and weight next time.';
+  if (style === 'setsToRir') return 'The sets you did count as your total, so fewer than planned lowers your max.';
+  if (style === 'lastSetRir') return 'Counted as sets missed: 1 short lowers your max 2%, 2 or more 5%.';
+  return 'Counted as a missed last set: your max drops 5%, as for falling 2+ reps short.';
+}
+
+/** Ask why each listed lift is incomplete. Then carry on with the workout, or `after`. */
+function openMissReasonSheet(week, dayIndex, liftIds, after) {
+  const session = ensureSession(week, dayIndex);
+  const queue = liftIds.slice();
+  const ask = () => {
+    const liftId = queue.shift();
+    if (!liftId) { closeSheet(); if (after) after(); else { advanceWorkout(week, dayIndex); render(); } return; }
+    const entry = session.lifts?.[liftId];
+    const name = state.config.lifts[liftId]?.name || liftId;
+    openSheet(`${name} not finished`, (panel) => {
+      panel.appendChild(el('div', 'sheet-lead', 'Why didn\'t you finish it? This decides what the program does with this week.'));
+      const pick = (reason) => { entry.missReason = reason; save(); invalidateTm(); ask(); };
+      const hard = btn('btn block big', null, () => pick('hard'));
+      hard.innerHTML = `<b>It was too hard</b><small>${esc(missReasonEffect('hard'))}</small>`;
+      hard.classList.add('reason-btn');
+      panel.appendChild(hard);
+      const time = btn('btn ghost block big', null, () => pick('time'));
+      time.innerHTML = `<b>I ran out of time</b><small>${esc(missReasonEffect('time'))}</small>`;
+      time.classList.add('reason-btn');
+      panel.appendChild(time);
+      panel.appendChild(el('small', 'advice-src', 'Source: each SBS workbook\'s own rule for missed sets and for a lift left blank'));
+    });
+  };
+  ask();
+}
+
+/** Program lifts left incomplete in a workout with no reason given yet. */
+function liftsNeedingReason(week, dayIndex) {
+  if (E.isDeloadWeek(week)) return [];
+  const session = state.sessions[sessionKey(week, dayIndex)];
+  return (days()[dayIndex]?.lifts || []).filter((liftId) => {
+    const entry = session?.lifts?.[liftId];
+    if (!entry?.sets?.some((x) => x.done || x.skipped) || entry.missReason) return false;
+    if (Number(entry.cutoffAt) > 0) return false;
+    const want = setCountFor(liftId, week);
+    const style = E.PROGRAMS[programId()].style;
+    // Novice repeats the week either way, and a rep-out program reads only the last set.
+    if (style === 'novice') return false;
+    if (style === 'repout') return !entry.sets[want - 1]?.done;
+    return entry.sets.slice(0, want).filter((x) => x.done).length < want;
+  });
 }
 
 /**
@@ -1803,6 +1899,7 @@ function openLiftSetSheet(o) {
       if (o.review && !logged.done) {
         // Fixing a past workout: mark it done without starting a rest timer.
         Object.assign(logged, { weight: w, reps: r, done: true, at: logged.at || o.at || Date.now() });
+        delete logged.skipped;
         if (rir != null) logged.rir = rir;
         save();
         invalidateTm();
@@ -1821,6 +1918,7 @@ function openLiftSetSheet(o) {
     onClear: () => {
       Object.assign(logged, { weight: null, reps: null, done: false, at: null });
       delete logged.rir;
+      delete logged.skipped;
       if (Number(entry.cutoffAt) >= index + 1) delete entry.cutoffAt;
       save();
       invalidateTm();
@@ -1933,10 +2031,11 @@ function freeSetList(week, it) {
   holder.sets.forEach((s, i) => {
     const w = s.weight ?? s.prevWeight;
     const r = s.reps ?? s.prevReps;
-    const st = s.done ? 'done' : (!nextClaimed ? (nextClaimed = true, 'next') : null);
+    const st = s.done ? 'done' : s.skipped ? 'skipped' : (!nextClaimed ? (nextClaimed = true, 'next') : null);
     const open = () => openFreeSetSheet(holder, i, label);
     list.appendChild(setRow({
-      label: `Set ${i + 1}`,
+      label: `Set ${i + 1}${s.skipped ? ' · skipped' : ''}`,
+      onSkip: () => { s.skipped = true; save(); advanceWorkout(currentWeek(), activeDay); render(); },
       reps: { circle: s.done ? String(s.reps) : (r != null ? String(r) : '—'), text: r != null ? String(r) : '—' },
       weight: w != null ? loadText(w) : '—',
       sub: s.prevWeight != null || s.prevReps != null
@@ -2010,6 +2109,7 @@ function completeFreeSet(holder, i, weight, reps, label) {
   s.weight = weight;
   s.reps = reps;
   s.done = true;
+  delete s.skipped;
   s.at = Date.now();
   const session = ensureSession(currentWeek(), activeDay);
   if (!session.startedAt) session.startedAt = Date.now();
@@ -2041,10 +2141,10 @@ function openFreeSetSheet(holder, i, label, review) {
     done: s.done,
     removable: holder.sets.length > 1,
     onLog: (w, r) => {
-      if (s.done || review) { Object.assign(s, { weight: w, reps: r, done: true }); save(); render(); }
+      if (s.done || review) { Object.assign(s, { weight: w, reps: r, done: true }); delete s.skipped; save(); render(); }
       else completeFreeSet(holder, i, w, r, label);
     },
-    onClear: () => { Object.assign(s, { weight: null, reps: null, done: false }); save(); render(); },
+    onClear: () => { Object.assign(s, { weight: null, reps: null, done: false }); delete s.skipped; save(); render(); },
     onRemove: () => { holder.sets.splice(i, 1); save(); render(); }
   });
 }
@@ -2960,7 +3060,8 @@ function workoutDetail(week, dayIndex, wkKey) {
     const summary = done.length
       ? `${done.length} set${done.length === 1 ? '' : 's'} · ${weights.join(' / ')} × ${done.map((x) => x.reps ?? '—').join(', ')}`
       : 'No sets ticked';
-    t.innerHTML = `<b>${esc(ex.name)}</b><span>${esc(summary)}</span>`;
+    const why = ex.entry?.missReason ? ` · not finished: ${ex.entry.missReason === 'time' ? 'out of time' : 'too hard'}` : '';
+    t.innerHTML = `<b>${esc(ex.name)}</b><span>${esc(summary + why)}</span>`;
     head.appendChild(t);
     const chev = el('span', 'list-chev wk-chev');
     chev.innerHTML = ICONS.next;
@@ -2975,7 +3076,7 @@ function workoutDetail(week, dayIndex, wkKey) {
         const label = last ? 'Last set' : `Set ${i + 1}`;
         const w = x.weight == null ? '—' : Number(x.weight) === 0 && ex.kind === 'free' ? 'bodyweight' : fmtWeight(x.weight);
         const extra = x.rir != null ? ` · ${x.rir} RIR` : '';
-        const inner = `<span class="wk-set-n">${label}</span><span class="grow">${x.done ? `${esc(w)} × ${x.reps ?? '—'}${extra}` : '<i>not done</i>'}</span>`
+        const inner = `<span class="wk-set-n">${label}</span><span class="grow">${x.done ? `${esc(w)} × ${x.reps ?? '—'}${extra}` : x.skipped ? '<i>skipped</i>' : '<i>not done</i>'}</span>`
           + `<span class="wk-set-mark">${editing ? ICONS.next : x.done ? '✓' : ''}</span>`;
         if (editing) {
           const b = btn(`wk-set${x.done ? '' : ' undone'}`, null, () => {
@@ -2998,6 +3099,9 @@ function workoutDetail(week, dayIndex, wkKey) {
       item.appendChild(sets);
       const tools = el('div', 'wk-ex-tools');
       if (editing) tools.appendChild(el('span', 'muted small grow', 'Tap a set to change it. Later weights update to match.'));
+      if (editing && ex.entry?.missReason) {
+        tools.appendChild(btn('chip-btn', 'Change reason', () => { delete ex.entry.missReason; openMissReasonSheet(week, dayIndex, [ex.liftId], () => render()); }));
+      }
       const edit = btn(`chip-btn${editing ? ' on' : ''}`, editing ? 'Done' : 'Edit', () => { toggleIn(editingExercises, key); render(); });
       edit.setAttribute('aria-label', `${editing ? 'Stop editing' : 'Edit'} ${ex.name}`);
       tools.appendChild(edit);

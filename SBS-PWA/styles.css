@@ -1207,3 +1207,11 @@ body.dragging { overflow: hidden; }
 .wk-ex-tools { display: flex; align-items: center; gap: 10px; justify-content: flex-end; padding: 8px 12px 12px; }
 .wk-summary { align-self: flex-start; margin-top: 4px; }
 .wk-set-mark svg { width: 16px; height: 16px; }
+
+/* Skipping a set */
+.set.has-skip { grid-template-columns: 58px minmax(0, 1fr) auto auto; column-gap: 8px; }
+.set-skip { align-self: center; padding: 6px 10px; border-radius: 999px; background: var(--raised-2); color: var(--ink-dim); font-size: 0.8rem; font-weight: 600; }
+.set.is-skipped .set-circle { color: var(--ink-faint); border-style: dashed; }
+.set.is-skipped .set-main { color: var(--ink-faint); text-decoration: line-through; }
+.reason-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 14px 16px; height: auto; }
+.reason-btn small { font-weight: 400; font-size: 0.82rem; opacity: 0.8; line-height: 1.3; white-space: normal; }
