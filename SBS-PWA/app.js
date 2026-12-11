@@ -1628,16 +1628,27 @@ function openSetEditor(cfg) {
     // Fifteen buttons around the target keep the grid to three rows.
     let first = Math.max(1, target - 6);
     if (reps != null && reps < first) first = Math.max(1, reps - 2);
-    let last = first + 14;
-    if (reps != null && reps > last) { last = reps + 2; first = Math.max(1, last - 14); }
-    const repBtns = [];
-    for (let n = first; n <= last; n++) {
-      const b = btn('rep', String(n), () => { reps = n; paint(); });
-      if (n === target) b.classList.add('target');
-      repBtns.push(b);
-      grid.appendChild(b);
+    if (reps != null && reps > first + 14) first = Math.max(1, reps + 2 - 14);
+    let repBtns = [];
+    // A last set can run well past the grid; the arrows slide it ten reps.
+    const shift = el('div', 'rep-shift');
+    const fewer = btn('chip-btn', '‹ Fewer', () => { first = Math.max(1, first - 10); drawGrid(); paint(); });
+    const more = btn('chip-btn', 'More ›', () => { first += 10; drawGrid(); paint(); });
+    shift.append(fewer, more);
+    function drawGrid() {
+      grid.innerHTML = '';
+      repBtns = [];
+      for (let n = first; n <= first + 14; n++) {
+        const b = btn('rep', String(n), () => { reps = n; paint(); });
+        if (n === target) b.classList.add('target');
+        repBtns.push(b);
+        grid.appendChild(b);
+      }
+      fewer.disabled = first <= 1;
     }
+    drawGrid();
     rBox.appendChild(grid);
+    rBox.appendChild(shift);
     const preview = el('div', 'tm-preview');
     if (cfg.repOut) rBox.appendChild(preview);
     panel.appendChild(rBox);
