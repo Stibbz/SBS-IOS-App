@@ -66,9 +66,14 @@ function seedLifts(s) {
 let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    store.persist(state).catch((err) => console.warn('Could not save.', err));
-  }, 120);
+  saveTimer = setTimeout(flushSave, 120);
+}
+
+/** Write now rather than after the debounce: the page is going away. */
+function flushSave() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  return store.persist(state).catch((err) => console.warn('Could not save.', err));
 }
 
 const isConfigured = () =>
@@ -591,7 +596,7 @@ function header(root, { eyebrow, title, sub, weekPicker }) {
   }
   bar.appendChild(el('span', 'spacer'));
   if (updateReady) {
-    const up = btn('sync-pill update', null, () => location.reload());
+    const up = btn('sync-pill update', null, () => flushSave().finally(() => location.reload()));
     up.innerHTML = '<i></i>Update';
     up.setAttribute('aria-label', 'New version ready, reload');
     bar.appendChild(up);
@@ -3520,7 +3525,12 @@ async function boot() {
 
   // Rest timing is wall-clock based, so returning to the tab recovers cleanly.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
+    // Locking the phone straight after a set: get it written and, signal
+    // permitting, up to the server before iOS suspends the page.
+    if (document.hidden) {
+      flushSave().then(() => store.sync()).catch(() => {});
+      return;
+    }
     if (rest.active) renderRestBar();
     store.sync().then((s) => { if (s) renderSyncIndicator(); }).catch(() => {});
   });
