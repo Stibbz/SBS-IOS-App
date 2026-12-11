@@ -1800,7 +1800,14 @@ function openLiftSetSheet(o) {
     done: logged.done,
     removable: prescribed.kind === 'extra',
     onLog: (w, r, rir) => {
-      if (logged.done) {
+      if (o.review && !logged.done) {
+        // Fixing a past workout: mark it done without starting a rest timer.
+        Object.assign(logged, { weight: w, reps: r, done: true, at: logged.at || o.at || Date.now() });
+        if (rir != null) logged.rir = rir;
+        save();
+        invalidateTm();
+        render();
+      } else if (logged.done) {
         logged.weight = w;
         logged.reps = r;
         if (rir != null) logged.rir = rir;
@@ -2012,7 +2019,7 @@ function completeFreeSet(holder, i, weight, reps, label) {
   render();
 }
 
-function openFreeSetSheet(holder, i, label) {
+function openFreeSetSheet(holder, i, label, review) {
   const s = holder.sets[i];
   const unitStep = state.profile.units === 'kg' ? 1 : 2.5;
   const start = s.weight ?? s.prevWeight ?? 0;
@@ -2034,7 +2041,7 @@ function openFreeSetSheet(holder, i, label) {
     done: s.done,
     removable: holder.sets.length > 1,
     onLog: (w, r) => {
-      if (s.done) { s.weight = w; s.reps = r; save(); render(); }
+      if (s.done || review) { Object.assign(s, { weight: w, reps: r, done: true }); save(); render(); }
       else completeFreeSet(holder, i, w, r, label);
     },
     onClear: () => { Object.assign(s, { weight: null, reps: null, done: false }); save(); render(); },
@@ -2879,22 +2886,127 @@ function renderHistory(root) {
   flush();
 }
 
+/* Logged workouts as an accordion: a workout opens to its exercises, an
+   exercise to its sets, and Edit makes each set tappable to fix it. What is
+   open survives the re-render that follows an edit. */
+const openWorkouts = new Set();
+const openExercises = new Set();
+const editingExercises = new Set();
+const toggleIn = (set, key) => (set.has(key) ? set.delete(key) : set.add(key));
+
 function workoutList(rows) {
-  const list = el('section', 'card list');
+  const list = el('section', 'card list wk-list');
   for (const r of rows) {
+    const key = `${cycleNo()}:${r.week}-${r.dayIndex}`;
+    const open = openWorkouts.has(key);
     const st = summariseSession(r.week, r.dayIndex);
-    const row = btn('list-row', null, () => openSummary(r.week, r.dayIndex));
+    const wrap = el('div', `wk${open ? ' open' : ''}`);
+    const row = btn('list-row', null, () => { toggleIn(openWorkouts, key); render(); });
+    row.setAttribute('aria-expanded', String(open));
     const text = el('span', 'grow');
     const vol = st.volume >= 1000 ? `${(st.volume / 1000).toFixed(1)} t` : `${Math.round(st.volume)} ${state.profile.units}`;
     text.innerHTML = `<b>${esc(days()[r.dayIndex].name)} · Week ${r.week}</b><span>${st.setsDone} sets · ${vol}${st.duration !== '—' ? ` · ${st.duration}` : ''}</span>`;
     row.appendChild(text);
     row.appendChild(el('span', 'list-mid', r.at ? fmtDate(new Date(r.at), { weekday: 'short', day: 'numeric', month: 'short' }) : ''));
-    const chev = el('span', 'list-chev');
+    const chev = el('span', 'list-chev wk-chev');
     chev.innerHTML = ICONS.next;
     row.appendChild(chev);
-    list.appendChild(row);
+    wrap.appendChild(row);
+    if (open) wrap.appendChild(workoutDetail(r.week, r.dayIndex, key));
+    list.appendChild(wrap);
   }
   return list;
+}
+
+/** Every exercise logged in a session, in the day's order: lifts, upper back, accessories. */
+function sessionExercises(week, dayIndex) {
+  const session = state.sessions[sessionKey(week, dayIndex)];
+  if (!session) return [];
+  const out = [];
+  const order = days()[dayIndex]?.lifts || [];
+  const liftIds = Object.keys(session.lifts || {}).sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  for (const liftId of liftIds) {
+    const entry = session.lifts[liftId];
+    if (!entry?.sets?.length) continue;
+    out.push({ key: `lift:${liftId}`, kind: 'lift', liftId, entry, name: state.config.lifts[liftId]?.name || liftId, color: LIFT_COLOR[liftId] || 'blue', sets: entry.sets });
+  }
+  if (session.upperBack?.name && session.upperBack.sets?.length) {
+    out.push({ key: 'ub', kind: 'free', holder: session.upperBack, name: session.upperBack.name, color: 'purple', sets: session.upperBack.sets });
+  }
+  (session.accessories || []).forEach((a, i) => {
+    if (a?.name && a.sets?.length) out.push({ key: `acc:${i}`, kind: 'free', holder: a, name: a.name, color: 'teal', sets: a.sets });
+  });
+  return out;
+}
+
+function workoutDetail(week, dayIndex, wkKey) {
+  const box = el('div', 'wk-body');
+  const exercises = sessionExercises(week, dayIndex);
+  if (!exercises.length) box.appendChild(el('div', 'muted small', 'Nothing logged in this workout.'));
+  for (const ex of exercises) {
+    const key = `${wkKey}:${ex.key}`;
+    const open = openExercises.has(key);
+    const editing = editingExercises.has(key);
+    const done = ex.sets.filter((x) => x.done);
+    const item = el('div', `wk-ex${open ? ' open' : ''}${editing ? ' editing' : ''}`);
+    const head = btn('wk-ex-head', null, () => { toggleIn(openExercises, key); if (!openExercises.has(key)) editingExercises.delete(key); render(); });
+    head.setAttribute('aria-expanded', String(open));
+    head.appendChild(avatar(ex.name, ex.color, 1, 'small'));
+    const t = el('span', 'grow');
+    const weights = [...new Set(done.map((x) => (Number(x.weight) === 0 ? 'BW' : fmtNum(x.weight))))];
+    const summary = done.length
+      ? `${done.length} set${done.length === 1 ? '' : 's'} · ${weights.join(' / ')} × ${done.map((x) => x.reps ?? '—').join(', ')}`
+      : 'No sets ticked';
+    t.innerHTML = `<b>${esc(ex.name)}</b><span>${esc(summary)}</span>`;
+    head.appendChild(t);
+    const chev = el('span', 'list-chev wk-chev');
+    chev.innerHTML = ICONS.next;
+    head.appendChild(chev);
+    item.appendChild(head);
+
+    if (open) {
+      const sets = el('div', 'wk-sets');
+      const plan = ex.kind === 'lift' ? liftPlan(ex.liftId, week) : null;
+      ex.sets.forEach((x, i) => {
+        const last = plan && plan.sets[i] && (plan.sets[i].kind === 'repout' || plan.sets[i].kind === 'rir');
+        const label = last ? 'Last set' : `Set ${i + 1}`;
+        const w = x.weight == null ? '—' : Number(x.weight) === 0 && ex.kind === 'free' ? 'bodyweight' : fmtWeight(x.weight);
+        const extra = x.rir != null ? ` · ${x.rir} RIR` : '';
+        const inner = `<span class="wk-set-n">${label}</span><span class="grow">${x.done ? `${esc(w)} × ${x.reps ?? '—'}${extra}` : '<i>not done</i>'}</span>`
+          + `<span class="wk-set-mark">${editing ? ICONS.next : x.done ? '✓' : ''}</span>`;
+        if (editing) {
+          const b = btn(`wk-set${x.done ? '' : ' undone'}`, null, () => {
+            if (ex.kind === 'lift') {
+              const prescribed = plan.sets[i] || { kind: 'extra', index: i + 1, weight: plan.weight, targetReps: plan.normalReps };
+              openLiftSetSheet({ entry: ex.entry, index: i, prescribed, plan, liftId: ex.liftId, week, dayIndex, review: true });
+            } else {
+              openFreeSetSheet(ex.holder, i, ex.name, true);
+            }
+          });
+          b.innerHTML = inner;
+          b.setAttribute('aria-label', `Edit ${ex.name} ${label.toLowerCase()}`);
+          sets.appendChild(b);
+        } else {
+          const r = el('div', `wk-set${x.done ? '' : ' undone'}`);
+          r.innerHTML = inner;
+          sets.appendChild(r);
+        }
+      });
+      item.appendChild(sets);
+      const tools = el('div', 'wk-ex-tools');
+      if (editing) tools.appendChild(el('span', 'muted small grow', 'Tap a set to change it. Later weights update to match.'));
+      const edit = btn(`chip-btn${editing ? ' on' : ''}`, editing ? 'Done' : 'Edit', () => { toggleIn(editingExercises, key); render(); });
+      edit.setAttribute('aria-label', `${editing ? 'Stop editing' : 'Edit'} ${ex.name}`);
+      tools.appendChild(edit);
+      item.appendChild(tools);
+    }
+    box.appendChild(item);
+  }
+  box.appendChild(btn('link-btn wk-summary', 'Open workout summary', () => openSummary(week, dayIndex)));
+  return box;
 }
 
 /* ---------- After the workout ------------------------------------------- */
