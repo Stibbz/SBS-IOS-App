@@ -384,7 +384,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (url.pathname === '/api/pull' && req.method === 'GET') {
-        return send(res, 200, { ...pull(user.id, Number(url.searchParams.get('since')) || 0), user: user.id });
+        return send(res, 200, { ...pull(user.id, Number(url.searchParams.get('since')) || 0), user: user.id, mode: user.mode });
       }
 
       if (url.pathname === '/api/push' && req.method === 'POST') {
@@ -394,9 +394,9 @@ const server = http.createServer(async (req, res) => {
         // A device that last synced as someone else must not push their log
         // into this account (a shared iPad, a changed login).
         if (payload.user && payload.user !== user.id) {
-          return send(res, 409, { error: 'user mismatch', user: user.id, expected: payload.user });
+          return send(res, 409, { error: 'user mismatch', user: user.id, mode: user.mode, expected: payload.user });
         }
-        return send(res, 200, { ...push(user.id, docs), user: user.id });
+        return send(res, 200, { ...push(user.id, docs), user: user.id, mode: user.mode });
       }
     }
 

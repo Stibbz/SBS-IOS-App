@@ -48,6 +48,23 @@ function setProfile(id) {
 
 const idbName = (profile) => (profile === 'default' ? 'sbs' : `sbs-p-${profile}`);
 
+/* When the server takes people from the login proxy (USER_HEADER), the login
+   decides whose log this is, not the profile picker. The device remembers the
+   last login and opens that person's database, so signing in as someone else
+   on a shared device just opens their log. The owner's login keeps 'sbs'. */
+const LOGIN_KEY = 'sbs.login';
+function currentLogin() {
+  try { return localStorage.getItem(LOGIN_KEY) || null; } catch { return null; }
+}
+function setLogin(user) {
+  try {
+    if (user) localStorage.setItem(LOGIN_KEY, user);
+    else localStorage.removeItem(LOGIN_KEY);
+  } catch { /* private mode */ }
+}
+const loginDbName = (user) => (user === 'default' ? 'sbs' : `sbs-u-${user}`);
+const dbNameFor = (profile, login) => (login ? loginDbName(login) : idbName(profile));
+
 /* --------------------------------------------------------------------------
    IndexedDB helpers
    -------------------------------------------------------------------------- */
@@ -165,7 +182,9 @@ async function apiFetch(url, opts = {}) {
     throw new SyncError('offline', 'Server not reachable');
   }
   if (res.status === 409) {
-    throw new SyncError('mismatch', 'This device holds someone else\'s log. Switch person or reset this device.');
+    const err = new SyncError('mismatch', 'This device holds someone else\'s log. Switch person or reset this device.');
+    try { const body = await res.json(); err.user = body.user; err.mode = body.mode; } catch { /* older server */ }
+    throw err;
   }
   if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)
       || res.status === 401 || res.status === 403) {
@@ -234,7 +253,8 @@ class Store {
   /* ---- startup --------------------------------------------------------- */
 
   async init(defaults) {
-    this.db = await idbOpen(idbName(this.profile));
+    this.dbName = dbNameFor(this.profile, currentLogin());
+    this.db = await idbOpen(this.dbName);
 
     const all = (await idbTx(this.db, 'docs', 'readonly', (os) => os.getAll())) || [];
     for (const row of all) this.docs.set(row.id, row);
@@ -255,7 +275,7 @@ class Store {
       await this._setMeta('serverUrl', this.serverUrl);
     }
 
-    if (!this.docs.size && this.profile === 'default') await this._importLegacy(defaults);
+    if (!this.docs.size && this.dbName === 'sbs') await this._importLegacy(defaults);
 
     const docMap = {};
     for (const [id, row] of this.docs) docMap[id] = row.body;
@@ -413,7 +433,7 @@ class Store {
             docs: dirty.map((d) => ({ id: d.id, body: d.body, updatedAt: d.updatedAt }))
           })
         });
-        await this._rememberUser(out.user);
+        await this._rememberUser(out.user, out.mode);
 
         const clean = [];
         for (const id of out.applied) {
@@ -441,7 +461,7 @@ class Store {
       }
 
       const pulled = await apiFetch(`${this.serverUrl}/api/pull?since=${this.lastRev}`, { headers: this._headers() });
-      await this._rememberUser(pulled.user);
+      await this._rememberUser(pulled.user, pulled.mode);
 
       const incoming = [];
       for (const doc of pulled.docs || []) {
@@ -466,6 +486,9 @@ class Store {
       await this._setMeta('lastRev', this.lastRev);
       await this._setMeta('lastSyncAt', this.lastSyncAt);
     } catch (err) {
+      // A login proxy that names a different person: open their log instead.
+      if (err.kind === 'mismatch' && err.mode && this._followLogin(err.user, err.mode)) return this.status();
+      if (err.kind === 'switch') return this.status();
       this.lastError = err.message || String(err);
       this.errorKind = err instanceof SyncError ? err.kind : 'server';
       if (this.errorKind === 'offline' && this._retries < RETRY_DELAYS.length) {
@@ -482,8 +505,9 @@ class Store {
    * The first answer from the server says whose log this is; every later one
    * must say the same. An older server sends no user and is taken at its word.
    */
-  async _rememberUser(user) {
+  async _rememberUser(user, mode) {
     if (!user) return;
+    if (mode && this._followLogin(user, mode)) throw new SyncError('switch', 'Opening your log');
     if (this.user && this.user !== user) {
       throw new SyncError('mismatch', 'This device holds someone else\'s log. Switch person or reset this device.');
     }
@@ -491,6 +515,20 @@ class Store {
       this.user = user;
       await this._setMeta('user', user);
     }
+  }
+
+  /**
+   * Keeps the device on the database that belongs to the server's answer.
+   * Returns true when that means reloading into another database.
+   */
+  _followLogin(user, mode) {
+    const login = mode === 'header' ? user : null;
+    if (login === currentLogin() && this.dbName === dbNameFor(this.profile, login)) return false;
+    setLogin(login);
+    const want = dbNameFor(this.profile, login);
+    if (want === this.dbName) return false;
+    location.reload();
+    return true;
   }
 
   /** Current documents reassembled into the app's state shape. */
