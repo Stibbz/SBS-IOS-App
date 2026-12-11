@@ -239,7 +239,12 @@ const ok = (cond, label) => {
     const before = programId();
     chooseProgram('novice');
     const saved = state.sessions; state.sessions = {};
-    state.config.lifts.nPec1.startTm = 40; invalidateTm();
+    state.config.lifts.nPec1.startTm = 40;
+    // The workbook's own figures, so the increment is pinned to a barbell's:
+    // the same lift on a dumbbell rack rounds to 44, checked below.
+    const savedImplement = state.config.lifts.nPec1.implement;
+    state.config.lifts.nPec1.implement = 'barbell';
+    invalidateTm();
     const d = dayIndexFor('nPec1');
     const logWeek = (w, miss) => {
       const p = liftPlan('nPec1', w);
@@ -250,11 +255,17 @@ const ok = (cond, label) => {
     logWeek(2, true); const w3 = liftPlan('nPec1', 3);
     for (let w = 3; w <= 10; w++) logWeek(w);
     const w11 = liftPlan('nPec1', 11);
+    // The same progression on a dumbbell rack: +10% lands on a rack step.
+    state.config.lifts.nPec1.implement = 'dumbbell';
+    invalidateTm();
+    const onRack = liftPlan('nPec1', 11).weight;
     const r = w2.sets.length === 4 && w2.normalReps === 8 && w3.sets.length === 4 && w11.weight === 45 && w11.sets.length === 3 && w11.normalReps === 8
-      && days().length === 3;
-    state.sessions = saved; state.config.lifts.nPec1.startTm = null; chooseProgram(before); invalidateTm();
+      && onRack === 44 && days().length === 3;
+    state.sessions = saved; state.config.lifts.nPec1.startTm = null;
+    state.config.lifts.nPec1.implement = savedImplement;
+    chooseProgram(before); invalidateTm();
     return r;
-  }), 'Novice: 3×8 to 4×8, a miss repeats, +10% after 5×12');
+  }), 'Novice: 3×8 to 4×8, a miss repeats, +10% after 5×12 (45 on a bar, 44 on a rack)');
   // Skipped sets: too hard scores as the workbook's miss, out of time holds the max
   ok(await page.evaluate(() => {
     const before = programId();
@@ -300,6 +311,66 @@ const ok = (cond, label) => {
   }
   await page.evaluate(() => { chooseProgram('hypertrophy'); view = 'home'; render(); });
   ok(errors.length === 0, 'Every ready program renders its pages');
+
+  // Implements: the loading model, the rounding it drives and its graphics.
+  const load = await page.evaluate(() => {
+    const lifts = state.config.lifts;
+    lifts.benchAux1.implement = 'dumbbell';
+    lifts.squatAux1.implement = 'machine';
+    lifts.back1.implement = 'cable';
+    invalidateTm();
+    return {
+      dbStep: stepFor('benchAux1'),
+      machineStep: stepFor('squatAux1'),
+      barStep: stepFor('squat'),
+      dbNote: loadingNote(18, 'dumbbell'),
+      stackNote: loadingNote(45, 'machine'),
+      barNote: loadingNote(100, 'barbell'),
+      dbDetail: loadingDetail(18, 'dumbbell'),
+      dbOffRack: loadingDetail(19, 'dumbbell'),
+      stackDetail: loadingDetail(45, 'machine'),
+      stackBetween: loadingDetail(47, 'machine'),
+      dbClass: loadGraphic('dumbbell', 18).className,
+      stackClass: loadGraphic('stack', 45).className,
+      barClass: loadGraphic('bar', 100).className,
+      cableGraphic: E.IMPLEMENT_GRAPHIC[implementOf('back1')],
+      guessed: E.implementFromName('Seated cable row')
+    };
+  });
+  ok(load.dbStep === 2, 'Dumbbell lifts round to the rack step');
+  ok(load.barStep === 2.5, 'A barbell lift keeps the plate step');
+  ok(load.machineStep === 2.5, 'A machine lift takes the stack step');
+  ok(load.dbNote === '18 kg per hand', 'A dumbbell set reads per hand');
+  ok(load.stackNote === 'pin at plate 9', 'A stack set reads as a pin position');
+  ok(load.barNote === '40 kg / side', 'A barbell set still reads per side');
+  ok(load.dbDetail.includes('36 kg in total'), 'The dumbbell editor shows both hands');
+  ok(load.dbOffRack.includes('nearest'), 'A weight the rack cannot make is called out');
+  ok(load.stackDetail === 'Pin at plate 9', 'The stack editor names the plate');
+  ok(load.stackBetween.includes('between plates'), 'A weight between plates is called out');
+  ok(load.dbClass.includes('dumbbell'), 'A dumbbell lift draws the dumbbell');
+  ok(load.stackClass.includes('stack'), 'A machine lift draws the stack');
+  ok(load.barClass === 'barbell', 'A barbell lift still draws the bar');
+  ok(load.cableGraphic === 'stack', 'Cables draw a stack too');
+  ok(load.guessed === 'cable', 'A cable exercise is guessed from its name');
+  // The stack sheet marks the pin and warns when the weight is between plates.
+  await page.evaluate(() => openLoadSheet(47, 'machine', 'Test lift'));
+  await page.waitForTimeout(250);
+  ok(await page.locator('.sheet.open .stack-row.pinned').count() === 1, 'The stack sheet pins one plate');
+  ok(await page.locator('.sheet.open .notice.warn').count() === 1, 'and warns that 47 is between plates');
+  await page.click('.sheet button[aria-label="Close"]');
+  await page.waitForTimeout(250);
+  await page.evaluate(() => openLoadSheet(18, 'dumbbell', 'Test lift'));
+  await page.waitForTimeout(250);
+  ok(await page.locator('.sheet.open .db-num b').count() === 1, 'The dumbbell sheet shows the per-hand weight');
+  ok(await page.locator('.sheet.open .notice.warn').count() === 0, '18 kg needs no warning on a 2 kg rack');
+  await page.click('.sheet button[aria-label="Close"]');
+  await page.waitForTimeout(250);
+  await page.evaluate(() => {
+    delete state.config.lifts.benchAux1.implement;
+    delete state.config.lifts.squatAux1.implement;
+    delete state.config.lifts.back1.implement;
+    view = 'home'; render();
+  });
 
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
   await browser.close();

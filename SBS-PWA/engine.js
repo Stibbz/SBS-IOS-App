@@ -783,6 +783,104 @@ function platesFor(totalWeight, barWeight, available) {
 }
 
 /* --------------------------------------------------------------------------
+   Implements: what a lift is loaded with. A logging convenience like the
+   plate maths above, never part of SBS. It decides two things: the smallest
+   jump the app will prescribe for that lift, and which loading graphic the
+   set row draws. The training maths is untouched - an implement only ever
+   changes the rounding increment handed to prescribe/noviceNext.
+   -------------------------------------------------------------------------- */
+const IMPLEMENTS = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight'];
+
+/** How each implement is loaded, for the UI to label it. */
+const IMPLEMENT_LABELS = {
+  barbell: 'Barbell', dumbbell: 'Dumbbell', machine: 'Machine stack',
+  cable: 'Cable stack', bodyweight: 'Bodyweight'
+};
+/** Which graphic a set row draws: a loaded bar, a dumbbell, or a pin stack. */
+const IMPLEMENT_GRAPHIC = {
+  barbell: 'bar', dumbbell: 'dumbbell', machine: 'stack', cable: 'stack', bodyweight: null
+};
+
+/* Smallest jump each implement can usually make. Fresh installs start here;
+   an existing log keeps whatever rounding it already had (see the app's
+   migration), and either can be changed per implement in settings.
+   Dumbbells are the odd one out: racks go in whole steps, so a 1.25 kg
+   barbell jump has no dumbbell equivalent. */
+const DEFAULT_INCREMENTS = {
+  kg: { barbell: 2.5, dumbbell: 2, machine: 2.5, cable: 2.5 },
+  lb: { barbell: 5, dumbbell: 5, machine: 5, cable: 5 }
+};
+/** Usual smallest plate on a selectorised stack, for drawing the pin. */
+const DEFAULT_STACK_STEP = { kg: 5, lb: 10 };
+
+/**
+ * The jump to round a lift's weights to.
+ * @param {string} implement One of IMPLEMENTS.
+ * @param {object} increments Per-implement increments from the profile.
+ * @param {number} fallback The profile's own rounding, for anything missing.
+ */
+function incrementFor(implement, increments, fallback) {
+  const want = Number(increments && increments[implement]);
+  if (want > 0) return want;
+  const fb = Number(fallback);
+  return fb > 0 ? fb : 2.5;
+}
+
+/* Which implement an exercise name reads as. Only ever a starting guess:
+   every lift carries its own implement once set, and the user can change it.
+   First match wins, so the more specific lists come first. */
+const IMPLEMENT_HINTS = [
+  ['bodyweight', ['pull-up', 'pullup', 'chin-up', 'chinup', 'dip', 'push-up', 'pushup',
+    'glute-ham', 'back raise', 'hanging leg raise', 'sit-up', 'plank']],
+  ['dumbbell', ['dumbbell', 'db ', 'hammer curl', 'lateral raise', 'side delt raise']],
+  ['machine', ['machine', 'leg press', 'hack squat', 'smith', 'extension', 'leg curl',
+    'hamstrings curl', 'hamstring curl', 'seated calf', 'calf raise machine', 'pec deck']],
+  ['cable', ['cable', 'pushdown', 'pull-down', 'pulldown', 'face pull', 'crossover', 'rope ']],
+  ['barbell', ['barbell', 'bench press', 'squat', 'deadlift', 'press', 'row', 'shrug',
+    'curl', 'skullcrusher', 'hip thrust', 'glute bridge', 'good morning', 'pull', 'raise']]
+];
+
+/**
+ * A first guess at how an exercise is loaded, from its name.
+ * @param {string} name The exercise name.
+ * @param {boolean} bodyweight Whether the lift is already flagged bodyweight.
+ * @returns {string} One of IMPLEMENTS; 'barbell' when nothing matches.
+ */
+function implementFromName(name, bodyweight = false) {
+  if (bodyweight) return 'bodyweight';
+  const n = String(name || '').toLowerCase();
+  for (const [implement, words] of IMPLEMENT_HINTS) {
+    if (words.some((w) => n.includes(w))) return implement;
+  }
+  return 'barbell';
+}
+
+/**
+ * A dumbbell weight is per hand, and racks come in whole steps.
+ * @returns {{perHand: number, ok: boolean, nearest: number}} ok is false when
+ *   the weight is not a step the rack can make.
+ */
+function dumbbellPlan(weight, increment) {
+  const step = Number(increment) > 0 ? Number(increment) : 1;
+  const w = Number(weight) || 0;
+  const nearest = mround(w, step);
+  return { perHand: w, ok: Math.abs(w - nearest) < 1e-9, nearest };
+}
+
+/**
+ * Where the pin goes on a selectorised stack. Plate 1 is the top of the
+ * stack, so a lower pin is more weight - which is how the graphic draws it.
+ * @returns {{pin: number, ok: boolean, nearest: number, step: number}} pin is
+ *   how many plates are selected; ok is false when the stack cannot make it.
+ */
+function stackPlan(weight, stackStep) {
+  const step = Number(stackStep) > 0 ? Number(stackStep) : 5;
+  const w = Number(weight) || 0;
+  const pin = Math.max(0, Math.round(w / step));
+  return { pin, ok: Math.abs(w - pin * step) < 1e-9, nearest: pin * step, step };
+}
+
+/* --------------------------------------------------------------------------
    Self-check against known cells of the workbook.
    Runs in a few microseconds; logs to console only when something drifts.
    -------------------------------------------------------------------------- */
@@ -976,6 +1074,40 @@ function selfTest() {
     expect(`Novice ${s.id} default is in its list`, NOVICE_ALTS[s.id].includes(s.defaultName) ? 1 : 0, 1);
   }
 
+  // Implements: the app's own loading model, not the workbook's.
+  const inc = DEFAULT_INCREMENTS.kg;
+  expect('Dumbbells step in whole kg, not plate fractions', inc.dumbbell, 2);
+  expect('Increment falls back to the profile rounding', incrementFor('cable', { barbell: 2.5 }, 0.5), 0.5);
+  expect('Increment prefers its own implement', incrementFor('dumbbell', inc, 0.5), 2);
+  expect('A missing increment table still gives a usable step', incrementFor('barbell', null, 0), 2.5);
+  for (const [name, want] of [
+    ['Dumbbell bench press', 'dumbbell'], ['DB rows', 'dumbbell'], ['Hammer curls', 'dumbbell'],
+    ['Seated cable row', 'cable'], ['Triceps pushdowns', 'cable'], ['Reverse grip pull-down', 'cable'],
+    ['Leg press', 'machine'], ['Machine hack squat', 'machine'], ['Knee extensions', 'machine'],
+    ['Seated hamstrings curl', 'machine'], ['Seated calf raises', 'machine'],
+    ['Barbell rows', 'barbell'], ['T-bar row', 'barbell'], ['Trap bar shrugs', 'barbell'],
+    ['Bench Press', 'barbell'], ['Skullcrushers', 'barbell'],
+    ['Chin-up', 'bodyweight'], ['Glute-ham raise', 'bodyweight'], ['Dips', 'bodyweight']
+  ]) {
+    expect(`${name} reads as ${want}`, implementFromName(name) === want ? 1 : 0, 1);
+  }
+  expect('A bodyweight lift is never guessed from its name', implementFromName('Barbell squat', true) === 'bodyweight' ? 1 : 0, 1);
+  expect('An unknown name falls back to barbell', implementFromName('Mystery lift') === 'barbell' ? 1 : 0, 1);
+  expect('Every implement has a graphic entry', IMPLEMENTS.every((i) => i in IMPLEMENT_GRAPHIC) ? 1 : 0, 1);
+  expect('Every implement has a label', IMPLEMENTS.every((i) => i in IMPLEMENT_LABELS) ? 1 : 0, 1);
+  // A dumbbell weight is per hand and must sit on a rack step.
+  expect('18 kg is a 2 kg rack step', dumbbellPlan(18, 2).ok ? 1 : 0, 1);
+  expect('19 kg is not', dumbbellPlan(19, 2).ok ? 1 : 0, 0);
+  expect('and rounds to the 20 kg pair', dumbbellPlan(19, 2).nearest, 20);
+  expect('A dumbbell weight is reported per hand', dumbbellPlan(18, 2).perHand, 18);
+  // The pin: plate 1 is the top of the stack, so more plates is more weight.
+  expect('45 kg is pin 9 on a 5 kg stack', stackPlan(45, 5).pin, 9);
+  expect('and lands exactly', stackPlan(45, 5).ok ? 1 : 0, 1);
+  expect('47 kg does not', stackPlan(47, 5).ok ? 1 : 0, 0);
+  expect('and reads as the nearest plate', stackPlan(47, 5).nearest, 45);
+  expect('An empty stack is pin 0', stackPlan(0, 5).pin, 0);
+  expect('A negative weight never moves the pin off the stack', stackPlan(-10, 5).pin, 0);
+
   if (failures.length) {
     console.error('[SBS engine] self-test failures:\n' + failures.join('\n'));
   }
@@ -998,6 +1130,15 @@ const SBSEngine = {
   estimateOneRepMax,
   prescribe,
   platesFor,
+  IMPLEMENTS,
+  IMPLEMENT_LABELS,
+  IMPLEMENT_GRAPHIC,
+  DEFAULT_INCREMENTS,
+  DEFAULT_STACK_STEP,
+  incrementFor,
+  implementFromName,
+  dumbbellPlan,
+  stackPlan,
   selfTest,
   MAIN_SLOTS,
   AUX_SLOTS,
