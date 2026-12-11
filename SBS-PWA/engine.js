@@ -97,6 +97,10 @@ let activeProgram = 'hypertrophy';
 function setProgram(id) { if (PROGRAMS[id]) activeProgram = id; return activeProgram; }
 const programOf = (id) => PROGRAMS[id || activeProgram] || PROGRAMS.hypertrophy;
 
+/* Reps per set on deload weeks: hard-coded 5.0 in the weekly sheets (3x!AS5
+   for week 7, CP5 for week 14, and week 21), not the rep table's value. */
+const DELOAD_REPS = 5;
+
 function isDeloadWeek(week) {
   return week % BLOCK_WEEKS === 0; // weeks 7, 14, 21
 }
@@ -368,7 +372,9 @@ function prescribe(opts) {
   const intensity = intensityForWeek(week, isAux, program);
   const weight = mround(trainingMax * intensity, rounding);
   const deload = isDeloadWeek(week);
-  const normalReps = normalSetReps(intensity, program);
+  // Deload weeks type the reps in rather than looking them up: every set is
+  // 5 reps (3x!AS5, CP5 and the week-21 column hold 5.0 in each workbook).
+  const normalReps = deload ? DELOAD_REPS : normalSetReps(intensity, program);
   const repOutTarget = deload ? null : lastSetReps(intensity, program);
 
   const setList = [];
@@ -515,6 +521,12 @@ function selfTest() {
   // Single @8 -> training max, from the instructions' worked example
   // ("you hit 460 ... your new training max would be 511").
   expect('single @8 of 460', Math.round(trainingMaxFromSingleAt8(460, 0.9)), 511);
+
+  // Deloads: 5 reps a set at the deload weight (Hypertrophy 3x!AR5 = 295 for TM 490, AS5 = 5).
+  expect('Deload W7 Squat weight AR5', prescribe({ trainingMax: 490, week: 7, isAux: false }).weight, 295);
+  expect('Deload W7 reps AS5', prescribe({ trainingMax: 490, week: 7, isAux: false }).normalReps, 5);
+  expect('Deload W14 reps CP5', prescribe({ trainingMax: 490, week: 14, isAux: true }).normalReps, 5);
+  expect('Deload W7 sets AU5', prescribe({ trainingMax: 490, week: 7, isAux: false }).sets.length, 4);
 
   // RTF workbook, 3x sheet cached values (TM 490 squat, 500 sumo, 280 incline, 420 front squat).
   expect('RTF W1 Squat B5', mround(490 * intensityForWeek(1, false, 'rtf'), 2.5), 342.5);
