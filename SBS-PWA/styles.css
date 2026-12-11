@@ -1122,6 +1122,9 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .btn.danger { color: var(--warn); }
 .plan-day { border-radius: var(--r-md); transition: background 0.15s; margin: 0 -8px; padding: 0 8px; }
 .plan-day.drop { background: rgba(91, 141, 239, 0.14); box-shadow: inset 0 0 0 1.5px var(--blue); }
+.plan-lift.nv { flex-wrap: wrap; row-gap: 2px; }
+.nv-kind { order: 3; flex-basis: 100%; text-align: left; font-size: 0.8rem; color: var(--blue); padding: 2px 0; }
+.nv-kind.on { color: var(--purple); }
 .plan-lift .grip { color: var(--ink-faint); display: inline-grid; width: 16px; margin-left: -2px; }
 .plan-lift .grip svg { width: 16px; height: 16px; }
 .plan-lift[data-drag] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }

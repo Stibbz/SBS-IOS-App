@@ -4,7 +4,7 @@
    A faithful port of the Stronger By Science (Greg Nuckols) program workbooks:
    "SBS Hypertrophy Template.xlsx", "SBS Strength Program reps to
    failure.xlsx" and "SBS Strength Program last set RIR.xlsx", "SBS Strength Program.xlsx" and
-   "SBS Linear Progression.xlsx" so far, each in PROGRAMS below, plus the LF day sheets. Every
+   "SBS Linear Progression.xlsx" and "SBS Novice hypertrophy program.xlsx", each in PROGRAMS below, plus the LF day sheets. Every
    table and coefficient was read out of the workbooks rather than
    reconstructed from memory. Cell references (the same layout in each file):
 
@@ -157,6 +157,22 @@ const PROGRAMS = {
       benchAux2: 'Bench Press', deadliftAux: 'Deadlift', ohpAux: 'OHP',
       back1: 'Barbell rows', back2: 'DB rows', back3: 'Pull-downs'
     }
+  },
+  /* "Novice programs/SBS Novice hypertrophy program.xlsx". No percentages and
+     no training max: each exercise starts at a weight you pick ("fill" in
+     week 1) and climbs sets, then reps, then load, each time every set is
+     completed (the 3x sheet's N4:P4 formulas, below in noviceNext). */
+  novice: {
+    id: 'novice',
+    style: 'novice',
+    sets: 3, // Quick Setup I5:I26, starting sets
+    deloads: false,
+    uniqueNames: false,
+    upperBackExtras: false, // rows and pull-downs are four of its 22 exercises
+    freeDays: true, // the instructions: move exercises to whichever day suits
+    weighted: { startSets: 3, endSets: 5, startReps: 8, endReps: 12, setInc: 1, repInc: 2, weightInc: 0.10 }, // I5:O5 (every row alike)
+    bodyweight: { startSets: 3, endSets: 5, repInc: 1 }, // F5:H5
+    defaults: {}
   }
 };
 
@@ -253,6 +269,37 @@ function lastSetRirAdjustment({ setsCompleted, setGoal, rir, rirTarget, program 
   return out(t[2 + d], `${d} above RIR target`);
 }
 
+/* --------------------------------------------------------------------------
+   Novice Hypertrophy progression, the 3x sheet's next-week cells:
+     N4 weight: all sets done at the ending sets AND ending reps ->
+        the larger of mround(weight * (1 + O5), rounding) and weight + rounding
+     O4 sets:   done and below ending sets -> + set increase (M5);
+                done at ending sets -> back to starting sets
+     P4 reps:   done at ending sets, below ending reps -> + reps increase (N5);
+                done at ending sets and reps -> back to starting reps
+   Bodyweight rows (A5 "yes") have no weight: sets go +1 up to G5, then back
+   to F5 with H5 more reps a set. Anything not completed repeats as it was.
+   -------------------------------------------------------------------------- */
+function noviceStart(startValue, bodyweight, programId) {
+  const p = programOf(programId || 'novice');
+  if (bodyweight) return { weight: null, sets: p.bodyweight.startSets, reps: startValue };
+  return { weight: startValue, sets: p.weighted.startSets, reps: p.weighted.startReps };
+}
+function noviceNext(st, success, { bodyweight = false, rounding = 2.5, programId } = {}) {
+  if (!success) return { ...st };
+  const p = programOf(programId || 'novice');
+  if (bodyweight) {
+    const b = p.bodyweight;
+    if (st.sets < b.endSets) return { ...st, sets: st.sets + 1 };
+    return { ...st, sets: b.startSets, reps: st.reps + b.repInc };
+  }
+  const w = p.weighted;
+  if (st.sets < w.endSets) return { ...st, sets: st.sets + w.setInc };
+  if (st.reps < w.endReps) return { ...st, sets: w.startSets, reps: st.reps + w.repInc };
+  const bumped = mround(st.weight * (1 + w.weightInc), rounding);
+  return { weight: bumped > st.weight + rounding ? bumped : st.weight + rounding, sets: w.startSets, reps: w.startReps };
+}
+
 /** The program's TM table as rows of { label, factor } (Quick Setup I5:P6, or H6:K6 for sets to RIR). */
 function tmResponseTable(programId) {
   const p = programOf(programId);
@@ -263,6 +310,7 @@ function tmResponseTable(programId) {
       { label: `Fewer than ${p.setRange.lower} sets`, factor: p.decrease }
     ];
   }
+  if (p.style === 'novice') return [];
   if (p.style === 'lastSetRir') {
     const t = p.rirAdjust || RIR_ADJUST;
     return ['2+ fewer sets completed', '1 fewer set, or last set below RIR target', 'All sets, last at RIR target',
@@ -333,10 +381,45 @@ const BACK_SLOTS = [
   { id: 'back2', slot: 'Back exercise 2', defaultName: 'DB rows' },
   { id: 'back3', slot: 'Back exercise 3', defaultName: 'Pull-downs' }
 ];
+const LP_SLOTS = [...ALL_SLOTS, ...BACK_SLOTS];
+
+/* Novice Hypertrophy's 22 exercises, Quick Setup C5:C26, with the pattern
+   each row is labelled with in D5:D26. Every one is run off its own working
+   weight; there are no main lifts and no training maxes. */
+const NOVICE_SLOTS = [
+  { id: 'nPec1', slot: 'Pec press 1', group: 'Pressing', defaultName: 'Dumbbell bench press' },
+  { id: 'nPec2', slot: 'Pec press 2', group: 'Pressing', defaultName: 'Dumbbell incline press' },
+  { id: 'nDelt1', slot: 'Shoulder press 1', group: 'Pressing', defaultName: 'Seated dumbbell shoulder press' },
+  { id: 'nDelt2', slot: 'Shoulder press 2', group: 'Pressing', defaultName: 'Machine shoulder press' },
+  { id: 'nRow1', slot: 'Row 1', group: 'Pulling', defaultName: 'T-bar row' },
+  { id: 'nRow2', slot: 'Row 2', group: 'Pulling', defaultName: 'Seated cable row' },
+  { id: 'nPull1', slot: 'Vertical pull 1', group: 'Pulling', defaultName: 'Neutral grip pull-up' },
+  { id: 'nPull2', slot: 'Vertical pull 2', group: 'Pulling', defaultName: 'Reverse grip pull-down' },
+  { id: 'nHip1', slot: 'Hip hinge 1', group: 'Legs', defaultName: 'Romanian deadlift' },
+  { id: 'nHip2', slot: 'Hip hinge 2', group: 'Legs', defaultName: 'Glute-ham raise' },
+  { id: 'nKnee1', slot: 'Squat 1', group: 'Legs', defaultName: 'Barbell squat' },
+  { id: 'nKnee2', slot: 'Squat 2', group: 'Legs', defaultName: 'Leg press' },
+  { id: 'nHam', slot: 'Hamstring accessory', group: 'Legs', defaultName: 'Seated hamstrings curl' },
+  { id: 'nQuad', slot: 'Quad accessory', group: 'Legs', defaultName: 'Split squats' },
+  { id: 'nCalf1', slot: 'Calves 1', group: 'Calves', defaultName: 'Leg press calf raises' },
+  { id: 'nCalf2', slot: 'Calves 2', group: 'Calves', defaultName: 'Seated calf raises' },
+  { id: 'nVan1', slot: 'Vanity lift 1', group: 'Vanity lifts', defaultName: 'Preacher curls' },
+  { id: 'nVan2', slot: 'Vanity lift 2', group: 'Vanity lifts', defaultName: 'Skullcrushers' },
+  { id: 'nVan3', slot: 'Vanity lift 3', group: 'Vanity lifts', defaultName: 'Dumbbell rear delt raises' },
+  { id: 'nVan4', slot: 'Vanity lift 4', group: 'Vanity lifts', defaultName: 'Trap bar shrugs' },
+  { id: 'nVan5', slot: 'Vanity lift 5', group: 'Vanity lifts', defaultName: 'Dumbbell flyes' },
+  { id: 'nVan6', slot: 'Vanity lift 6', group: 'Vanity lifts', defaultName: 'Dumbbell side delt raises' }
+];
+/** Slots the workbook marks bodyweight by default (Quick Setup A5:A26: only A11). */
+const NOVICE_BODYWEIGHT = new Set(['nPull1']);
+
 /** Every slot the app may hold a lift for, across all programs. */
-const EVERY_SLOT = [...ALL_SLOTS, ...BACK_SLOTS];
+const EVERY_SLOT = [...LP_SLOTS, ...NOVICE_SLOTS];
 /** The slots of one program, in its Quick Setup order. */
-const allSlots = (programId) => (programOf(programId).backSlots ? EVERY_SLOT : ALL_SLOTS);
+const allSlots = (programId) => {
+  const p = programOf(programId);
+  return p.style === 'novice' ? NOVICE_SLOTS : p.backSlots ? LP_SLOTS : ALL_SLOTS;
+};
 const auxSlots = (programId) => allSlots(programId).filter((s) => !MAIN_IDS.has(s.id));
 
 /* Upper-back dropdown options, Quick Setup B19:B26. */
@@ -391,16 +474,45 @@ const LP_ALTS = (() => {
     back1: UPPER_BACK_OPTIONS, back2: UPPER_BACK_OPTIONS, back3: UPPER_BACK_OPTIONS
   };
 })();
+/* Novice Hypertrophy's dropdowns, Quick Setup C5:C20 (the workbook writes
+   them in lower case; shown here with a capital). The vanity rows C21:C26
+   have none, so they take the six defaults plus common single-joint lifts. */
+const cap = (n) => n.charAt(0).toUpperCase() + n.slice(1);
+const NOVICE_ALTS = (() => {
+  const list = (str) => str.split(',').map(cap);
+  const pec = list('Bench press,dumbbell bench press,incline press,dumbbell incline press,machine chest press,machine incline press,dips,push-ups'); // C5:C6
+  const delt = list('standing shoulder press,standing dumbbell shoulder press,seated shoulder press,seated dumbbell shoulder press,machine shoulder press,barbell push press,dumbbell push press'); // C7:C8
+  const row = list('barbell row,one-arm dumbbell row,t-bar row,chest-supported row,chest-supported dumbbell row,seated cable row,machine row'); // C9:C10
+  const pull = list('pull-up,chin-up,neutral grip pull-up,pull-down,reverse grip pull-down,neutral grip pull-down,machine pull-down'); // C11:C12
+  const hip = list('deadlift,romanian deadlift,stiff-legged deadlift,trap bar deadlift,sumo deadlift,glute-ham raise,good morning'); // C13:C14
+  const knee = list('barbell squat,barbell front squat,leg press,machine hack squat,smith machine squat'); // C15:C16
+  const vanity = [...NOVICE_SLOTS.filter((x) => x.group === 'Vanity lifts').map((x) => x.defaultName),
+    'Cable curls', 'Hammer curls', 'Triceps pushdowns', 'Overhead extensions', 'Lateral raises', 'Cable flyes', 'Face pulls', 'Cable crunches', 'Hanging leg raises'];
+  return {
+    nPec1: pec, nPec2: pec, nDelt1: delt, nDelt2: delt, nRow1: row, nRow2: row, nPull1: pull, nPull2: pull,
+    nHip1: hip, nHip2: hip, nKnee1: knee, nKnee2: knee,
+    nHam: list('lying hamstrings curl,seated hamstrings curl,standing hamstrings curl,weighted hip thrust,weighted glute bridge,back raise,single leg RDL'), // C17
+    nQuad: list('knee extensions,step-ups,split squats,walking lunges,reverse lunges'), // C18
+    nCalf1: list('standing calf raise machine,smith machine calf raises,leg press calf raises,seated calf raises'), // C19
+    nCalf2: list('standing calf raise machine,smith machine calf raises (toes elevated),leg press calf raises,seated calf raises'), // C20
+    nVan1: vanity, nVan2: vanity, nVan3: vanity, nVan4: vanity, nVan5: vanity, nVan6: vanity
+  };
+})();
 const ALTERNATIVES_BY_PROGRAM = {
   hypertrophy: alternativesWith(SQUAT_ALTS),
   rtf: alternativesWith(STRENGTH_SQUAT_ALTS),
   rir: alternativesWith(STRENGTH_SQUAT_ALTS),
   strength: alternativesWith(STRENGTH_SQUAT_ALTS),
-  lp: LP_ALTS
+  lp: LP_ALTS,
+  novice: NOVICE_ALTS
 };
 const ALTERNATIVES = ALTERNATIVES_BY_PROGRAM.hypertrophy;
 const alternativesFor = (slotId, programId) => (ALTERNATIVES_BY_PROGRAM[programId || activeProgram] || ALTERNATIVES)[slotId] || [];
-const defaultNameFor = (slotId, programId) => programOf(programId).defaults[slotId];
+const defaultNameFor = (slotId, programId) => {
+  const p = programOf(programId);
+  if (p.style === 'novice') return (NOVICE_SLOTS.find((x) => x.id === slotId) || {}).defaultName;
+  return p.defaults[slotId];
+};
 
 /* Accessory rows per day: 3x!A12:A14 (and the same three under each day).
    The instructions call these the default and say to add rows only by choice. */
@@ -498,6 +610,17 @@ const LP_SPLITS = {
 };
 PROGRAMS.lp.splits = LP_SPLITS;
 
+/* Novice Hypertrophy's 3x/4x/5x sheets: each of the 22 exercises once a week. */
+PROGRAMS.novice.splits = {
+  '3x': daysOf(['nPec1', 'nRow1', 'nDelt2', 'nPull2', 'nPec2', 'nRow2', 'nVan1', 'nVan2'],
+    ['nKnee1', 'nHip1', 'nKnee2', 'nHip2', 'nQuad', 'nCalf1', 'nVan3'],
+    ['nDelt1', 'nPull1', 'nHam', 'nCalf2', 'nVan4', 'nVan5', 'nVan6']),
+  '4x': daysOf(['nPec1', 'nRow1', 'nDelt2', 'nPull2', 'nVan1', 'nVan2'], ['nKnee1', 'nHip2', 'nQuad', 'nCalf1', 'nVan3'],
+    ['nDelt1', 'nPull1', 'nPec2', 'nRow2', 'nVan4', 'nVan5'], ['nHip1', 'nKnee2', 'nHam', 'nCalf2', 'nVan6']),
+  '5x': daysOf(['nPec1', 'nRow1', 'nDelt2', 'nPull2'], ['nKnee1', 'nHip2', 'nQuad', 'nCalf1'], ['nDelt1', 'nPull1', 'nPec2', 'nRow2'],
+    ['nHip1', 'nKnee2', 'nHam', 'nCalf2'], ['nVan1', 'nVan2', 'nVan3', 'nVan4', 'nVan5', 'nVan6'])
+};
+
 /* Programs in the app, in the order the picker shows them. ready = its engine
    is in and checked against the workbook. frequencies = its day sheets. */
 const FULL_BODY = ['2x', '3x', '4x', '5x', '6x'];
@@ -508,7 +631,7 @@ const PROGRAM_LIST = [
   { id: 'rir', ready: true, frequencies: [...FULL_BODY, ...LF] },
   { id: 'strength', ready: true, frequencies: [...FULL_BODY, ...LF] },
   { id: 'lp', ready: true, frequencies: ['3x', '4x', '5x', '6x', ...LF] },
-  { id: 'novice', ready: false, frequencies: ['3x', '4x', '5x'] }
+  { id: 'novice', ready: true, frequencies: ['3x', '4x', '5x'] }
 ];
 const isLowFrequency = (key) => String(key).startsWith('lf');
 const splitFor = (key, programId) => {
@@ -819,13 +942,38 @@ function selfTest() {
   expect('LP on target K6', lastSetRirAdjustment({ setsCompleted: 3, setGoal: 3, rir: 0, rirTarget: 0, program: 'lp' }).factor, 0);
   expect('LP 2 sets short I6', lastSetRirAdjustment({ setsCompleted: 1, setGoal: 3, rir: 0, rirTarget: 0, program: 'lp' }).factor, -0.05);
   expect('LP 3x day 1 has 5 lifts (rows 4-13)', splitFor('3x', 'lp')[0].lifts.length, 5);
-  for (const s of EVERY_SLOT) {
+  for (const s of LP_SLOTS) {
     expect(`LP ${s.id} default is in its list`, LP_ALTS[s.id].includes(PROGRAMS.lp.defaults[s.id]) ? 1 : 0, 1);
   }
   // Every LP slot sits on exactly one day of every LP day sheet.
   for (const [key, split] of Object.entries(LP_SPLITS)) {
     const ids = split.flatMap((d) => d.lifts).sort().join();
-    expect(`LP ${key} holds each slot once`, ids === EVERY_SLOT.map((x) => x.id).sort().join() ? 1 : 0, 1);
+    expect(`LP ${key} holds each slot once`, ids === LP_SLOTS.map((x) => x.id).sort().join() ? 1 : 0, 1);
+  }
+
+  // Novice Hypertrophy: the instructions' worked example (Quick Setup I5:O5
+  // defaults) and the 3x sheet's N4:P4 formulas.
+  let st = noviceStart(100, false);
+  expect('Novice starts at 3 sets (I5)', st.sets, 3);
+  expect('Novice starts at 8 reps (K5)', st.reps, 8);
+  const seen = [];
+  for (let i = 0; i < 9; i++) { seen.push(`${st.sets}x${st.reps}@${st.weight}`); st = noviceNext(st, true, { rounding: 5 }); }
+  expect('Novice 9 weeks per weight, sets then reps', seen.join() === '3x8@100,4x8@100,5x8@100,3x10@100,4x10@100,5x10@100,3x12@100,4x12@100,5x12@100' ? 1 : 0, 1);
+  expect('Novice +10% after 5x12 (O5, N4)', st.weight, 110);
+  expect('Novice back to 3 sets (O4)', st.sets, 3);
+  expect('Novice back to 8 reps (P4)', st.reps, 8);
+  expect('Novice missed sets repeat', noviceNext({ weight: 50, sets: 4, reps: 10 }, false).sets, 4);
+  expect('Novice small weight: at least one increment (N4)', noviceNext({ weight: 20, sets: 5, reps: 12 }, true, { rounding: 5 }).weight, 25);
+  const bw = noviceNext({ weight: null, sets: 5, reps: 6 }, true, { bodyweight: true });
+  expect('Novice bodyweight: back to 3 sets after 5 (F5:G5)', bw.sets, 3);
+  expect('Novice bodyweight: +1 rep a set (H5)', bw.reps, 7);
+  expect('Novice bodyweight: +1 set below 5', noviceNext({ weight: null, sets: 3, reps: 6 }, true, { bodyweight: true }).sets, 4);
+  for (const [key, split] of Object.entries(PROGRAMS.novice.splits)) {
+    const ids = split.flatMap((d) => d.lifts).sort().join();
+    expect(`Novice ${key} holds all 22 exercises once`, ids === NOVICE_SLOTS.map((x) => x.id).sort().join() ? 1 : 0, 1);
+  }
+  for (const s of NOVICE_SLOTS) {
+    expect(`Novice ${s.id} default is in its list`, NOVICE_ALTS[s.id].includes(s.defaultName) ? 1 : 0, 1);
   }
 
   if (failures.length) {
@@ -856,6 +1004,10 @@ const SBSEngine = {
   ALL_SLOTS,
   BACK_SLOTS,
   EVERY_SLOT,
+  NOVICE_SLOTS,
+  NOVICE_BODYWEIGHT,
+  noviceStart,
+  noviceNext,
   allSlots,
   auxSlots,
   isMainLift,

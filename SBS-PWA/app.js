@@ -64,6 +64,7 @@ function seedLifts(s) {
     if (!s.config.lifts[slot.id]) {
       s.config.lifts[slot.id] = { name: E.defaultNameFor(slot.id, s.config.program) || slot.defaultName, startTm: null, sets: null };
     }
+    if (E.NOVICE_BODYWEIGHT.has(slot.id) && s.config.lifts[slot.id].bodyweight == null) s.config.lifts[slot.id].bodyweight = true;
   }
   return s;
 }
@@ -165,6 +166,7 @@ function setsFor(liftId) {
  *  screen stores an override on that session's entry, so changing today's
  *  count never moves the rep-out set of weeks already logged. */
 function setCountFor(liftId, week) {
+  if (isNovice()) return noviceState(liftId, week).sets;
   const entry = liftEntryIn(week, liftId);
   const n = Number(entry?.setCount);
   return n >= 1 ? n : setsFor(liftId);
@@ -197,9 +199,42 @@ function cappedRirFor(liftId, week) {
  * single at RPE 8 logged in a week replaces that week's training max outright.
  */
 const tmCache = new Map();
+const isNovice = () => E.PROGRAMS[programId()].style === 'novice';
+const isBodyweight = (liftId) => isNovice() && !!state.config.lifts[liftId]?.bodyweight;
+
+/**
+ * Novice Hypertrophy: this week's weight, sets and reps for an exercise,
+ * walked forward from the starting weight (or, bodyweight, starting reps)
+ * one week at a time. A week counts as done when every prescribed set was
+ * ticked at the target reps or more: the workbook's "were all sets completed
+ * successfully?" A week the exercise wasn't trained repeats as it was.
+ */
+function noviceState(liftId, week) {
+  const cacheKey = `nv:${liftId}:${week}`;
+  if (tmCache.has(cacheKey)) return tmCache.get(cacheKey);
+  const bodyweight = isBodyweight(liftId);
+  const opts = { bodyweight, rounding: Number(state.profile.rounding) || 2.5 };
+  let st = E.noviceStart(Number(state.config.lifts[liftId]?.startTm) || 0, bodyweight);
+  for (let w = 1; w < week; w++) {
+    const entry = liftEntryIn(w, liftId);
+    if (!entry?.sets?.length) continue;
+    const hit = entry.sets.slice(0, st.sets).filter((x) => x.done && Number(x.reps) >= st.reps).length;
+    st = E.noviceNext(st, hit >= st.sets, opts);
+  }
+  tmCache.set(cacheKey, st);
+  return st;
+}
+
 function trainingMax(liftId, week) {
   const cacheKey = `${liftId}:${week}`;
   if (tmCache.has(cacheKey)) return tmCache.get(cacheKey);
+  if (isNovice()) {
+    // No training max here: the working weight (reps, for bodyweight) stands in for it.
+    const st = noviceState(liftId, week);
+    const v = st.weight == null ? st.reps : st.weight;
+    tmCache.set(cacheKey, v);
+    return v;
+  }
 
   const lift = state.config.lifts[liftId];
   let tm = Number(lift?.startTm) || 0;
@@ -235,7 +270,7 @@ function invalidateTm() { tmCache.clear(); }
  * to target, so the training max holds steady instead of drifting down.
  */
 function repOutResult(liftId, week) {
-  if (E.isDeloadWeek(week)) return null;
+  if (E.isDeloadWeek(week) || isNovice()) return null;
   const entry = liftEntryIn(week, liftId);
   if (!entry?.sets?.length) return null;
   if (E.PROGRAMS[programId()].style === 'lastSetRir') return lastSetRirResult(liftId, week, entry);
@@ -296,6 +331,7 @@ function setsToRirResult(liftId, week, entry) {
 
 /** The day's work for a lift in one line, in its program's terms. */
 function planLine(plan, withWeight) {
+  if (plan.novice) return `${plan.sets.length} × ${plan.normalReps}${withWeight ? (plan.weight == null ? ', bodyweight' : ` at ${fmtWeight(plan.weight)}`) : ''}`;
   const at = withWeight ? ` at ${fmtWeight(plan.weight)}` : '';
   if (plan.deload && plan.setRange) return `${plan.setRange.lower}–${plan.setRange.upper} × ${plan.normalReps}${at}`;
   if (plan.deload) return `${plan.sets.length} × ${plan.normalReps}${at}`;
@@ -304,8 +340,23 @@ function planLine(plan, withWeight) {
   return `${plan.sets.length - 1} × ${plan.normalReps}${at} + ${plan.effectiveRepOut}+`;
 }
 
+/** One line under a lift's name: its kind, max and intensity, or for Novice its progression. */
+function planMeta(liftId, week, plan) {
+  if (plan.novice) {
+    const slot = E.NOVICE_SLOTS.find((x) => x.id === liftId);
+    return `${slot ? slot.slot : 'Exercise'} · ${isBodyweight(liftId) ? 'bodyweight, adds sets then reps' : 'adds sets, then reps, then weight'}`;
+  }
+  return `${plan.isAux ? 'Auxiliary' : 'Main lift'} · TM ${fmtWeight(trainingMax(liftId, week))} · ${Math.round(plan.intensity * 1000) / 10}%`;
+}
+
 /** Full prescription for one lift in one week. */
 function liftPlan(liftId, week) {
+  if (isNovice()) {
+    const st = noviceState(liftId, week);
+    const sets = Array.from({ length: st.sets }, (_, i) => ({ index: i + 1, kind: 'normal', weight: st.weight, targetReps: st.reps }));
+    return { novice: true, intensity: null, weight: st.weight, deload: false, normalReps: st.reps, repOutTarget: null, effectiveRepOut: null,
+      cap: null, sets, isAux: true, liftName: state.config.lifts[liftId]?.name || liftId };
+  }
   const isAux = !E.isMainLift(liftId);
   const plan = E.prescribe({
     trainingMax: trainingMax(liftId, week),
@@ -844,7 +895,10 @@ const LIFT_COLOR = {
   bench: 'blue', benchAux1: 'blue', benchAux2: 'blue',
   deadlift: 'green', deadliftAux: 'green',
   ohp: 'yellow', ohpAux: 'yellow',
-  back1: 'purple', back2: 'purple', back3: 'purple'
+  back1: 'purple', back2: 'purple', back3: 'purple',
+  nPec1: 'blue', nPec2: 'blue', nDelt1: 'yellow', nDelt2: 'yellow', nRow1: 'purple', nRow2: 'purple', nPull1: 'purple', nPull2: 'purple',
+  nHip1: 'green', nHip2: 'green', nKnee1: 'coral', nKnee2: 'coral', nHam: 'green', nQuad: 'coral', nCalf1: 'coral', nCalf2: 'coral',
+  nVan1: 'blue', nVan2: 'blue', nVan3: 'blue', nVan4: 'blue', nVan5: 'blue', nVan6: 'blue'
 };
 /** Programs whose upper back is a per-day pick (all but Linear Progression, which has back lifts). */
 const upperBackOn = () => E.PROGRAMS[programId()].upperBackExtras !== false;
@@ -1140,14 +1194,14 @@ function liftCardBody(body, week, it) {
   const { liftId } = it;
   const plan = liftPlan(liftId, week);
   const entry = ensureLiftEntry(week, activeDay, liftId);
-  body.appendChild(el('div', 'ex-meta',
-    `${plan.isAux ? 'Auxiliary' : 'Main lift'} · TM ${fmtWeight(trainingMax(liftId, week))} · ${Math.round(plan.intensity * 1000) / 10}%`));
+  body.appendChild(el('div', 'ex-meta', planMeta(liftId, week, plan)));
 
   const tools = el('div', 'chip-row');
   const setsBtn = btn('chip-btn', null, () => openSetCountPicker(week, activeDay, liftId));
   setsBtn.innerHTML = chevron(`${setCountFor(liftId, week)} sets`);
-  tools.appendChild(setsBtn);
-  tools.appendChild(btn(`chip-btn${entry.single8 ? ' on' : ''}`,
+  // Novice sets come from its progression, and it has no max for a single to reset.
+  if (!plan.novice) tools.appendChild(setsBtn);
+  if (!plan.novice) tools.appendChild(btn(`chip-btn${entry.single8 ? ' on' : ''}`,
     entry.single8 ? `Single ${fmtWeight(entry.single8)}` : 'Single @8',
     () => openSingleSheet(week, activeDay, liftId)));
   tools.appendChild(btn(`chip-btn${entry.notes ? ' on' : ''}`, entry.notes ? 'Note •' : 'Note',
@@ -1330,15 +1384,15 @@ function renderLiftPage(root, title, week, it) {
   const { liftId } = it;
   const plan = liftPlan(liftId, week);
   const entry = ensureLiftEntry(week, activeDay, liftId);
-  title.appendChild(el('div', 'page-sub',
-    `${plan.isAux ? 'Auxiliary' : 'Main lift'} · TM ${fmtWeight(trainingMax(liftId, week))} · ${Math.round(plan.intensity * 1000) / 10}%`));
+  title.appendChild(el('div', 'page-sub', planMeta(liftId, week, plan)));
 
   // Tools
   const tools = el('div', 'chip-row');
   const setsBtn = btn('chip-btn', null, () => openSetCountPicker(week, activeDay, liftId));
   setsBtn.innerHTML = chevron(`${setCountFor(liftId, week)} sets`);
-  tools.appendChild(setsBtn);
-  tools.appendChild(btn(`chip-btn${entry.single8 ? ' on' : ''}`,
+  // Novice sets come from its progression, and it has no max for a single to reset.
+  if (!plan.novice) tools.appendChild(setsBtn);
+  if (!plan.novice) tools.appendChild(btn(`chip-btn${entry.single8 ? ' on' : ''}`,
     entry.single8 ? `Single ${fmtWeight(entry.single8)}` : 'Single @8',
     () => openSingleSheet(week, activeDay, liftId)));
   tools.appendChild(btn(`chip-btn${entry.notes ? ' on' : ''}`, entry.notes ? 'Note •' : 'Note',
@@ -2239,7 +2293,7 @@ function renderProgram(root) {
       });
       row.appendChild(avatar(plan.liftName, LIFT_COLOR[liftId] || 'blue', 0));
       const text = el('span', 'grow');
-      text.innerHTML = `<b>${esc(plan.liftName)}</b><span>${esc(planLine(plan))} · ${Math.round(plan.intensity * 1000) / 10}%</span>`;
+      text.innerHTML = `<b>${esc(plan.liftName)}</b><span>${esc(planLine(plan, !!plan.novice))}${plan.novice ? '' : ` · ${Math.round(plan.intensity * 1000) / 10}%`}</span>`;
       row.appendChild(text);
       row.appendChild(el('span', 'list-end', fmtWeight(plan.weight)));
       card.appendChild(row);
@@ -2249,6 +2303,13 @@ function renderProgram(root) {
 
   const info = el('div', 'notice');
   const pct = (w, aux, id) => `${Math.round(E.intensityForWeek(w, aux, undefined, id) * 1000) / 10}%`;
+  if (isNovice()) {
+    info.innerHTML = '<b>How this progresses.</b> Novice Hypertrophy has no percentages and no training max. Each exercise starts at 3 sets of 8. '
+      + 'Finish every set and the next week adds a set, up to 5; then it drops back to 3 sets with 2 more reps, up to 12. '
+      + 'After 5 sets of 12 the weight goes up 10% and it starts again at 3 × 8. Miss a set and the week repeats. Bodyweight exercises add sets, then reps.';
+    root.appendChild(info);
+    return;
+  }
   if (E.PROGRAMS[programId()].deloads === false) {
     info.innerHTML = `<b>How this progresses.</b> ${esc(PROGRAM_INFO[programId()].name)} keeps every lift at one weight-to-max ratio: `
       + `main lifts at ${pct(1, false)}, the first squat and bench auxiliaries at ${pct(1, true, 'squatAux1')}, the rest at ${pct(1, true)}. `
@@ -2709,8 +2770,8 @@ function renderHome(root) {
       card.appendChild(row);
     }
     const ex = dayExtras()[next.dayIndex];
-    const extraNames = ex ? [ex.upperBack, ...ex.accessories.map((x) => x.name)].filter(Boolean) : [];
-    card.appendChild(el('div', 'next-extra', extraNames.length ? `+ ${extraNames.join(', ')}` : '+ plan upper back and accessories under Settings → Program'));
+    const extraNames = ex ? [upperBackOn() ? ex.upperBack : '', ...ex.accessories.map((x) => x.name)].filter(Boolean) : [];
+    card.appendChild(el('div', 'next-extra', extraNames.length ? `+ ${extraNames.join(', ')}` : (upperBackOn() ? '+ plan upper back and accessories under Settings → Program' : '+ plan accessories under Settings → Program')));
     const go = btn('btn cta', null, () => {
       primeAudio();
       viewWeek = next.week;
@@ -3042,7 +3103,7 @@ function renderLiftDetail(root) {
     const plan = liftPlan(liftId, w);
     const row = el('div', 'list-row static');
     const text = el('span', 'grow');
-    text.innerHTML = `<b>Week ${w}</b><span class="${plan.deload ? 'deload-text' : ''}">${plan.deload ? `Deload · ${Math.round(plan.intensity * 1000) / 10}%` : `${weekLabel(w)} · ${Math.round(plan.intensity * 1000) / 10}%`}</span>`;
+    text.innerHTML = `<b>Week ${w}</b><span class="${plan.deload ? 'deload-text' : ''}">${plan.novice ? esc(planLine(plan, true)) : plan.deload ? `Deload · ${Math.round(plan.intensity * 1000) / 10}%` : `${weekLabel(w)} · ${Math.round(plan.intensity * 1000) / 10}%`}</span>`;
     row.appendChild(text);
     row.appendChild(el('span', 'list-mid', planLine(plan)));
     row.appendChild(el('span', 'list-end', fmtWeight(plan.weight)));
@@ -3584,7 +3645,10 @@ const SLOT_MUSCLES = {
   squat: ['Legs'], bench: ['Chest'], deadlift: ['Back', 'Legs'], ohp: ['Shoulders'],
   squatAux1: ['Legs'], squatAux2: ['Legs'], benchAux1: ['Chest'], benchAux2: ['Chest'],
   deadliftAux: ['Legs'], ohpAux: ['Shoulders'],
-  back1: ['Back'], back2: ['Back'], back3: ['Back']
+  back1: ['Back'], back2: ['Back'], back3: ['Back'],
+  nPec1: ['Chest'], nPec2: ['Chest'], nDelt1: ['Shoulders'], nDelt2: ['Shoulders'], nRow1: ['Back'], nRow2: ['Back'],
+  nPull1: ['Back'], nPull2: ['Back'], nHip1: ['Legs'], nHip2: ['Legs'], nKnee1: ['Legs'], nKnee2: ['Legs'],
+  nHam: ['Legs'], nQuad: ['Legs'], nCalf1: ['Calves'], nCalf2: ['Calves']
 };
 
 /** A first guess from the name, so a new accessory rarely needs its muscles picked. */
@@ -3609,6 +3673,8 @@ function guessMuscles(name) {
 
 /** A lift slot's muscles are fixed: every listed alternative trains the same groups. */
 function liftMuscles(liftId) {
+  // Novice vanity lifts have no pattern: their muscles follow the exercise picked.
+  if (/^nVan\d$/.test(liftId)) return guessMuscles(state.config.lifts[liftId]?.name);
   return SLOT_MUSCLES[liftId] || [];
 }
 
@@ -3659,13 +3725,18 @@ const SUGGEST = {
 const SLOT_PATTERN = {
   squat: 'squat', squatAux1: 'squat', squatAux2: 'squat', deadlift: 'hinge', deadliftAux: 'hinge',
   bench: 'horizontal press', benchAux1: 'horizontal press', benchAux2: 'horizontal press', ohp: 'overhead press', ohpAux: 'overhead press',
-  back1: 'upper back', back2: 'upper back', back3: 'upper back'
+  back1: 'upper back', back2: 'upper back', back3: 'upper back',
+  nPec1: 'horizontal press', nPec2: 'horizontal press', nDelt1: 'overhead press', nDelt2: 'overhead press',
+  nRow1: 'upper back', nRow2: 'upper back', nPull1: 'upper back', nPull2: 'upper back',
+  nHip1: 'hinge', nHip2: 'hinge', nKnee1: 'squat', nKnee2: 'squat'
 };
 // Helpers each slot works hard enough to count as half a set (R5).
 const SLOT_HELPERS = {
   bench: ['Triceps', 'Shoulders'], benchAux1: ['Triceps', 'Shoulders'], benchAux2: ['Triceps', 'Shoulders'],
   ohp: ['Triceps'], ohpAux: ['Triceps'], deadliftAux: ['Back'],
-  back1: ['Biceps'], back2: ['Biceps'], back3: ['Biceps']
+  back1: ['Biceps'], back2: ['Biceps'], back3: ['Biceps'],
+  nPec1: ['Triceps', 'Shoulders'], nPec2: ['Triceps', 'Shoulders'], nDelt1: ['Triceps'], nDelt2: ['Triceps'],
+  nRow1: ['Biceps'], nRow2: ['Biceps'], nPull1: ['Biceps'], nPull2: ['Biceps'], nHip1: ['Back']
 };
 function namePattern(name) {
   const n = String(name || '').toLowerCase();
@@ -3702,7 +3773,7 @@ function placeProblem(item, dayIndex, skipKey) {
   const dayName = days()[dayIndex].name;
   const others = planDayItems(dayIndex).filter((o) => o.key !== skipKey);
   // Lower-frequency templates pair same-pattern lifts on purpose, so R1 and R2 are full-body rules only.
-  const fullBody = !E.isLowFrequency(state.config.frequency);
+  const fullBody = patternRulesOn();
   if (item.pattern && fullBody) {
     const same = others.find((o) => o.pattern === item.pattern);
     if (same) {
@@ -3726,6 +3797,9 @@ function placeProblem(item, dayIndex, skipKey) {
   }
   return null;
 }
+
+/** R1 and R2 come from the full-body day sheets; LF and Novice sheets pair same-pattern lifts on purpose. */
+const patternRulesOn = () => !E.isLowFrequency(state.config.frequency) && !E.PROGRAMS[programId()].freeDays;
 
 /** Why a dragged row may not be dropped on a day, or null. */
 function dropProblem(key, toDay) {
@@ -3769,7 +3843,7 @@ function dayWarnings(i) {
     .concat((x.accessories || []).map((a, j) => ({ key: `acc:${i}:${j}`, name: a.name, pattern: namePattern(a.name), main: false })));
   const byPattern = {};
   for (const e of entries) if (e.pattern) (byPattern[e.pattern] = byPattern[e.pattern] || []).push(e);
-  const fullBody = !E.isLowFrequency(state.config.frequency);
+  const fullBody = patternRulesOn();
   for (const [pattern, list] of Object.entries(byPattern)) {
     if (list.length < 2 || !fullBody) continue;
     const lead = list.find((e) => e.main) || list[0];
@@ -3797,7 +3871,7 @@ function muscleBalance(without) {
   days().forEach((d, i) => {
     for (const id of d.lifts) add(liftMuscles(id), SLOT_HELPERS[id] || [], setsFor(id), i);
     const x = extras[i];
-    if (x?.upperBack) {
+    if (x?.upperBack && upperBackOn()) {
       const full = guessMuscles(x.upperBack).filter((m) => m === 'Back');
       add(full.length ? full : ['Back'], ['Biceps'], 3, i);
     }
@@ -3925,7 +3999,7 @@ function balanceCard() {
 /** Step 2: each lift slot, the exercise that fills it and its starting max. */
 function liftsCard(title) {
   const card = settingsCard(title);
-  card.appendChild(el('div', 'card-note', 'Tap a name to swap in an alternative. No max leaves a lift out of the program.'));
+  card.appendChild(el('div', 'card-note', isNovice() ? 'Tap a name to swap in an alternative.' : 'Tap a name to swap in an alternative. No max leaves a lift out of the program.'));
   const group = (label, slots) => {
     card.appendChild(el('div', 'eyebrow', label));
     for (const slot of slots) {
@@ -3936,6 +4010,34 @@ function liftsCard(title) {
       name.innerHTML = `<b>${esc(lift.name)}<span class="chev">${ICONS.chevron}</span></b><span>${esc(slot.slot)} · ${esc(liftMuscles(id).join(', '))}</span>`;
       name.setAttribute('aria-label', `${lift.name}, ${slot.slot}. Choose an alternative`);
       row.appendChild(name);
+      if (isNovice()) {
+        // Novice: a starting weight you can do 3 × 8 with comfortably, or for bodyweight, reps per set.
+        const bw = !!lift.bodyweight;
+        const v = btn(`val tm${lift.startTm ? '' : ' planned'}`, lift.startTm ? (bw ? `${lift.startTm} reps` : fmtWeight(lift.startTm)) : (bw ? 'Add reps' : 'Add weight'), () => {
+          openNumberSheet({
+            title: `${lift.name} · ${bw ? 'reps per set' : 'starting weight'}`,
+            note: bw ? 'Reps you can do for 3 sets: somewhat hard, still comfortable. Nothing leaves it out.'
+              : 'A weight you can lift for 3 sets of 8 that still feels fairly comfortable. Nothing leaves it out.',
+            value: lift.startTm || (bw ? 5 : 20),
+            step: bw ? 1 : Number(state.profile.rounding) || 2.5,
+            jumps: bw ? [-2, -1, 1, 2] : [-10, -5, 5, 10],
+            unit: bw ? 'reps' : state.profile.units,
+            clearLabel: lift.startTm ? 'Leave this exercise out' : null,
+            onSave: (x) => { lift.startTm = x > 0 ? x : null; invalidateTm(); save(); render(); },
+            onClear: () => { lift.startTm = null; invalidateTm(); save(); render(); }
+          });
+        });
+        v.setAttribute('aria-label', `${lift.name} ${bw ? 'reps' : 'starting weight'}`);
+        row.appendChild(v);
+        row.classList.add('nv');
+        const tog = btn(`nv-kind${bw ? ' on' : ''}`, bw ? 'Bodyweight · switch to weighted' : 'Weighted · switch to bodyweight', () => {
+          lift.bodyweight = !bw; lift.startTm = null; invalidateTm(); save(); render();
+        });
+        tog.setAttribute('aria-label', `${lift.name}: switch to ${bw ? 'weighted' : 'bodyweight'}`);
+        row.appendChild(tog);
+        card.appendChild(row);
+        continue;
+      }
       const tm = btn(`val tm${lift.startTm ? '' : ' planned'}`, lift.startTm ? fmtWeight(lift.startTm) : 'Add TM', () => {
         openNumberSheet({
           title: `${lift.name} · starting max`,
@@ -3954,6 +4056,10 @@ function liftsCard(title) {
       card.appendChild(row);
     }
   };
+  if (isNovice()) {
+    for (const g of ['Pressing', 'Pulling', 'Legs', 'Calves', 'Vanity lifts']) group(g, E.NOVICE_SLOTS.filter((x) => x.group === g));
+    return card;
+  }
   group('Main lifts', E.MAIN_SLOTS);
   if (E.PROGRAMS[programId()].slotIntensity) {
     // Linear Progression sets each slot's intensity on its own (82.5% or 75%).
@@ -4433,10 +4539,13 @@ function renderSetup(root) {
     root.appendChild(weekCard('Training week'));
   } else if (setupStep === 1) {
     const intro = el('div', 'notice info');
-    intro.innerHTML = '<b>Pick your lifts and give each a starting max.</b> An estimate is fine: the program autoregulates it '
-      + 'within a couple of weeks, and SBS advises estimating low. A lift with no max is left out. Days come next.';
+    intro.innerHTML = isNovice()
+      ? '<b>Pick your exercises and a starting weight for each.</b> Choose one you can lift for 3 sets of 8 that still feels fairly comfortable: '
+        + 'the program owns each weight for weeks before it goes up. Bodyweight exercises take reps per set instead. One with nothing set is left out. Days come next.'
+      : '<b>Pick your lifts and give each a starting max.</b> An estimate is fine: the program autoregulates it '
+        + 'within a couple of weeks, and SBS advises estimating low. A lift with no max is left out. Days come next.';
     root.appendChild(intro);
-    root.appendChild(liftsCard('Lifts and starting maxes'));
+    root.appendChild(liftsCard(isNovice() ? 'Exercises and starting weights' : 'Lifts and starting maxes'));
   } else if (setupStep === 2) {
     root.appendChild(el('div', 'notice info', `Put each lift on a day, then fill the days with ${upperBackOn() ? 'an upper back exercise and ' : ''}accessories. `
       + 'Yellow marks a clash or a gap; the balance below suggests what to add.'));
@@ -4504,7 +4613,7 @@ function planSummaryCard() {
   days().forEach((d, i) => {
     const x = extras[i];
     const names = d.lifts.map((id) => state.config.lifts[id]?.name || id)
-      .concat(x.upperBack ? [x.upperBack] : [], x.accessories.map((a) => a.name));
+      .concat(x.upperBack && upperBackOn() ? [x.upperBack] : [], x.accessories.map((a) => a.name));
     const row = el('div', 'plan-sum');
     row.innerHTML = `<b>${esc(d.name)}${state.config.schedule?.[i] ? ` · ${esc(state.config.schedule[i])}` : ''}</b><span>${esc(names.join(', ') || 'Rest')}</span>`;
     card.appendChild(row);
