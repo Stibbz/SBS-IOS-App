@@ -138,10 +138,11 @@
     document.body.appendChild(b);
     const fresh = () => typeof state !== 'undefined' && !state.cycle.startedOn && !isConfigured();
     const sync = () => {
-      const show = typeof view !== 'undefined' && view === 'home';
+      const show = typeof view !== 'undefined' && view === 'home' && !document.body.classList.contains('dragging');
       b.hidden = !show;
       b.textContent = fresh() ? 'Demo · sample log' : 'Demo · start setup from scratch';
-      b.classList.toggle('top', fresh());
+      // In setup it sits small at the top, clear of the content and of drag targets.
+      b.classList.toggle('top', !state.cycle.startedOn);
     };
     b.addEventListener('click', async () => {
       if (fresh()) {
