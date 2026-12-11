@@ -1205,7 +1205,7 @@ body.dragging { overflow: hidden; }
 .wk-ex.editing .wk-set-mark { color: var(--ink-faint); }
 .wk-ex.editing .wk-set:active { background: var(--raised-2); }
 .wk-ex-tools { display: flex; align-items: center; gap: 10px; justify-content: flex-end; padding: 8px 12px 12px; }
-.wk-summary { align-self: flex-start; margin-top: 4px; }
+.wk-links { display: flex; gap: 18px; margin-top: 4px; }
 .wk-set-mark svg { width: 16px; height: 16px; }
 
 /* Skipping a set */

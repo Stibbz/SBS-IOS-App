@@ -123,7 +123,10 @@ offline cache; the SQLite file on the server becomes the thing that matters.
 - [x] Sync endpoints: pull changed-since, push changed, newest `updatedAt` wins per document
 - [x] `docker-compose.yml`, bind-mounted database file
 - [x] `VACUUM INTO` backup on startup and daily, keeping 14
-- [x] Verified: incremental pull, stale-write rejection, bad ids, path traversal
+- [x] Verified: incremental pull, bad ids, path traversal
+- [x] **No data loss:** every replaced copy kept server-side (history + restore), workouts
+      merged set by set across devices, saves written at once, unsent changes warned
+      about after an hour and reset refused while any exist. `tests/data-loss.js` in CI
 - [x] **Client sync layer** — IndexedDB cache plus an outbox that drains when reachable
 - [x] Split the single `localStorage` blob into `config` + per-session documents
 - [x] Offline behaviour verified: a session logged with no connectivity queues and
@@ -141,13 +144,14 @@ offline cache; the SQLite file on the server becomes the thing that matters.
 - [x] HTTPS, so the service worker runs on the iPhone (see *Why HTTPS comes first*)
 - [ ] Offline caching verified on the iPhone itself
 
-**Conflict handling.** Per-document last-write-wins. Safe here because a session is only
-ever edited on one device at a time in practice. Whole-file sync would not be safe —
-logging on the phone would clobber desktop edits.
+**Conflict handling.** Workouts merge set by set: each push names the revision it was
+edited from, and if the server moved on the two copies are merged, the later edit of each
+set winning. Config is newest-push-wins. Either way the replaced copy is kept and can be
+restored from the workout's "Earlier versions". See server/README.md, *How sync works*.
 
 **Why not CouchDB/PouchDB.** It would hand us conflict resolution for free, at the cost of
-a much larger dependency and a server component neither of us will want to debug. Worth
-revisiting only if last-write-wins proves wrong in practice.
+a much larger dependency and a server component neither of us will want to debug. The
+merge above covers what a training log needs.
 
 ---
 

@@ -22,7 +22,7 @@ jobs:
       - name: Syntax check
         run: for f in SBS-PWA/*.js server/*.js; do node --check "$f"; done
 
-      - name: Engine self-test (48 assertions against the spreadsheet)
+      - name: Engine self-test (197 assertions against the spreadsheet)
         run: |
           out=$(node -e "require('./SBS-PWA/engine.js').selfTest().forEach(f => console.log(f))")
           if [ -n "$out" ]; then echo "$out"; exit 1; fi
@@ -36,17 +36,18 @@ jobs:
           curl -fs localhost:8788/api/health | grep -q '"ok":true'
           curl -fs -X POST localhost:8788/api/push -H 'Content-Type: application/json' \
             -d '{"docs":[{"id":"session:1-1","body":{"synthetic":true},"updatedAt":1000}]}' \
-            | grep -q '"applied":\["session:1-1"\]'
+            | grep -q '"applied":\[{"id":"session:1-1"'
           curl -fs 'localhost:8788/api/pull?since=0' | grep -q '"synthetic":true'
-          # A stale write must be rejected
+          # An older copy is merged, never dropped, and the replaced copy is kept
           curl -fs -X POST localhost:8788/api/push -H 'Content-Type: application/json' \
-            -d '{"docs":[{"id":"session:1-1","body":{"synthetic":false},"updatedAt":500}]}' \
-            | grep -q '"stale"'
+            -d '{"docs":[{"id":"session:1-1","body":{"synthetic":false},"updatedAt":500,"baseRev":0}]}' \
+            | grep -q '"merged":\[{"id":"session:1-1"'
+          curl -fs 'localhost:8788/api/history?id=session:1-1' | grep -q '"versions":\[{"rev"'
           # Each profile has its own log
           curl -fs -X POST localhost:8788/api/push -H 'Content-Type: application/json' -H 'X-SBS-Profile: second' \
             -d '{"docs":[{"id":"session:1-1","body":{"other":true},"updatedAt":2000}]}' \
-            | grep -q '"applied":\["session:1-1"\]'
-          curl -fs 'localhost:8788/api/pull?since=0' | grep -q '"synthetic":true'
+            | grep -q '"applied":\[{"id":"session:1-1"'
+          curl -fs 'localhost:8788/api/pull?since=0' | grep -q '"synthetic"'
           ! curl -fs 'localhost:8788/api/pull?since=0' | grep -q '"other"'
           curl -fs -H 'X-SBS-Profile: second' 'localhost:8788/api/pull?since=0' | grep -q '"other":true'
           # A device that synced as one person cannot push into another
@@ -55,7 +56,10 @@ jobs:
           # A later cycle's sessions are accepted
           curl -fs -X POST localhost:8788/api/push -H 'Content-Type: application/json' \
             -d '{"docs":[{"id":"session:c2:1-0","body":{"synthetic":true},"updatedAt":1000}]}' \
-            | grep -q '"applied":\["session:c2:1-0"\]'
+            | grep -q '"applied":\[{"id":"session:c2:1-0"'
           # The app shell is served from the same origin
-          curl -fs localhost:8788/sw.js | grep -q "sbs-hypertrophy-v41"
+          curl -fs localhost:8788/sw.js | grep -q "sbs-hypertrophy-v42"
           echo "Server smoke test passed."
+
+      - name: Data-loss test (two devices, offline, stale copy, restore, backup)
+        run: node tests/data-loss.js

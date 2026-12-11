@@ -69,10 +69,14 @@ function seedLifts(s) {
   return s;
 }
 
+/* Saved straight away, not after a delay: a tap is in the phone's database
+   before anything else runs, so closing the app at once loses nothing. Taps
+   in the same moment share one write. */
 let saveTimer = null;
 function save() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(flushSave, 120);
+  if (saveTimer) return;
+  saveTimer = 1;
+  queueMicrotask(() => { if (saveTimer) flushSave(); });
 }
 
 /** Write now rather than after the debounce: the page is going away. */
@@ -2839,6 +2843,8 @@ function renderHome(root) {
     eyebrow: `${fmtDate(new Date(), { weekday: 'long' })} · ${cycleNo() > 1 ? `Cycle ${cycleNo()} · ` : ''}Week ${w} of ${E.TOTAL_WEEKS}`,
     title: 'Home'
   });
+  const unsent = unsentWarning();
+  if (unsent) root.appendChild(el('div', 'notice warn', unsent));
 
   // What's next, and when
   const card = el('section', 'card next-card');
@@ -3018,6 +3024,56 @@ function workoutList(rows) {
   return list;
 }
 
+/**
+ * The server keeps every copy of a workout that a later save replaced. This
+ * lists them and puts one back; the copy it replaces is kept too, so a
+ * restore can itself be undone from the same list.
+ */
+function openVersionsSheet(week, dayIndex) {
+  const id = `session:${sessionKey(week, dayIndex)}`;
+  const title = `${days()[dayIndex]?.name || 'Workout'} · Week ${week}`;
+  openSheet('Earlier versions', (panel) => {
+    panel.appendChild(el('div', 'sheet-lead', `${title}. Every copy of this workout that a later save replaced, newest first.`));
+    const list = el('div', 'card list');
+    list.appendChild(el('div', 'muted small', 'Loading from the server…'));
+    panel.appendChild(list);
+    const when = (t) => fmtDate(new Date(t), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const who = (d) => (d && d === store.device ? 'this device' : d ? 'another device' : 'an older app');
+    store.history(id).then((h) => {
+      list.innerHTML = '';
+      if (h.current) {
+        const r = el('div', 'list-row static');
+        r.innerHTML = `<span class="grow"><b>Now · ${h.current.sets ?? 0} sets</b><span>Saved ${esc(when(h.current.updatedAt))} by ${esc(who(h.current.device))}</span></span>`;
+        list.appendChild(r);
+      }
+      if (!h.versions.length) list.appendChild(el('div', 'muted small', 'No earlier versions: this workout was only ever saved from one place, in one go.'));
+      for (const v of h.versions) {
+        const r = el('div', 'list-row static');
+        const t = el('span', 'grow');
+        t.innerHTML = `<b>${v.sets ?? 0} sets${v.finished ? ' · finished' : ''}</b><span>Saved ${esc(when(v.updatedAt))} by ${esc(who(v.device))}, replaced ${esc(when(v.replacedAt))}</span>`;
+        r.appendChild(t);
+        r.appendChild(btn('chip-btn', 'Restore', () => {
+          openConfirmSheet('Restore this version?',
+            `This workout goes back to the ${v.sets ?? 0}-set copy from ${when(v.updatedAt)}. The copy you have now is kept in this list, so you can switch back.`,
+            async () => {
+              try {
+                await store.restore(id, v.rev);
+                state = seedLifts(store.toState(defaultState()));
+                invalidateTm();
+                render();
+                toast('Version restored', 2000);
+              } catch (err) { toast(err.message || 'Could not restore', 3000); }
+            }, 'Restore');
+        }));
+        list.appendChild(r);
+      }
+    }).catch((err) => {
+      list.innerHTML = '';
+      list.appendChild(el('div', 'muted small', `Couldn't load the versions: ${err.message || err}`));
+    });
+  });
+}
+
 /** Every exercise logged in a session, in the day's order: lifts, upper back, accessories. */
 function sessionExercises(week, dayIndex) {
   const session = state.sessions[sessionKey(week, dayIndex)];
@@ -3109,7 +3165,10 @@ function workoutDetail(week, dayIndex, wkKey) {
     }
     box.appendChild(item);
   }
-  box.appendChild(btn('link-btn wk-summary', 'Open workout summary', () => openSummary(week, dayIndex)));
+  const links = el('div', 'wk-links');
+  links.appendChild(btn('link-btn', 'Open workout summary', () => openSummary(week, dayIndex)));
+  if (store.serverUrl && store.history) links.appendChild(btn('link-btn', 'Earlier versions', () => openVersionsSheet(week, dayIndex)));
+  box.appendChild(links);
   return box;
 }
 
@@ -5015,6 +5074,14 @@ function renderSettings(root) {
   data.appendChild(row);
 
   const reset = btn('btn ghost danger block', 'Reset this device', () => {
+    const st = store.status();
+    if (st.configured && st.pending) {
+      // Unsent changes exist only on this phone: resetting now would lose them.
+      openConfirmSheet('Not yet: changes are unsent',
+        `${st.pending} change${st.pending === 1 ? ' is' : 's are'} on this phone only. Sync first; reset is blocked until the server has ${st.pending === 1 ? 'it' : 'them'}.`,
+        () => { store.sync().then(afterRemoteChange).catch(() => {}); }, 'Sync now');
+      return;
+    }
     openConfirmSheet(
       'Reset this device?',
       store.serverUrl
@@ -5060,6 +5127,17 @@ function syncSummary() {
   return { text: 'Synced', cls: 'ok' };
 }
 
+/** Changes the server hasn't had for over an hour: worth a warning on Home. */
+function unsentWarning() {
+  const s = store.status();
+  if (!s.configured || !s.pending || !s.pendingSince) return null;
+  const age = Date.now() - s.pendingSince;
+  if (age < 60 * 60 * 1000) return null;
+  return `${s.pending} change${s.pending === 1 ? '' : 's'} on this phone ${s.pending === 1 ? 'hasn\'t' : 'haven\'t'} reached the server for ${relativeTime(s.pendingSince).replace(' ago', '')}. `
+    + (s.needsSignIn ? 'Sign in to send them.' : !s.online ? 'They go up once you\'re back online.' : 'Open Settings → Sync to retry.')
+    + ' Keep this phone\'s data until they do.';
+}
+
 function relativeTime(ts) {
   if (!ts) return 'never';
   const secs = Math.round((Date.now() - ts) / 1000);
@@ -5097,7 +5175,6 @@ function afterRemoteChange() {
   }
   remotePending = false;
   if (saveTimer) {
-    clearTimeout(saveTimer);
     saveTimer = null;
     store.persist(state, { except: store.lastIncoming }).catch(() => {});
   }

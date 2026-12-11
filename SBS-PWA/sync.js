@@ -18,6 +18,12 @@
 
    Per document, not one big blob, so logging on the phone cannot clobber an
    unrelated edit made on the desktop.
+
+   Nothing is lost when two devices edit the same workout. Every change is
+   stamped (`m`, its time) on the set, exercise or workout it touched. Each
+   push names the server rev the device last saw; when the server holds a
+   newer one it merges the two copies set by set and sends the result back,
+   and the copy it replaced stays in the server's history.
    ========================================================================= */
 
 'use strict';
@@ -147,6 +153,45 @@ function docsToState(docs, defaults) {
 }
 
 /* --------------------------------------------------------------------------
+   Change stamps
+   Before a workout is saved, every set, exercise and the workout itself is
+   compared with the copy last saved, and whatever changed gets `m` = now. The
+   server's merge uses these, not the order pushes happen to arrive in.
+   -------------------------------------------------------------------------- */
+
+const SCALARS_SKIP = new Set(['sets', 'm', 'lifts', 'accessories', 'upperBack']);
+function ownFields(x) {
+  if (!x || typeof x !== 'object') return JSON.stringify(x ?? null);
+  const out = {};
+  for (const k of Object.keys(x).sort()) if (!SCALARS_SKIP.has(k)) out[k] = x[k];
+  return JSON.stringify(out);
+}
+function stampSets(prev = [], next = [], now) {
+  next.forEach((set, i) => {
+    if (!set || typeof set !== 'object') return;
+    const before = prev[i];
+    const { m: _a, ...x } = set;
+    const { m: _b, ...y } = before || {};
+    if (!before || JSON.stringify(x) !== JSON.stringify(y)) set.m = now;
+  });
+}
+function stampHolder(prev, next, now) {
+  if (!next || typeof next !== 'object') return;
+  if (!prev || ownFields(prev) !== ownFields(next)) next.m = now;
+  stampSets(prev?.sets, next.sets, now);
+}
+/** Mark what changed in a workout since `prev`. Mutates `next`. */
+function stampSession(prev, next, now) {
+  if (!next || typeof next !== 'object') return;
+  if (!prev || ownFields(prev) !== ownFields(next)) next.m = now;
+  for (const [id, entry] of Object.entries(next.lifts || {})) stampHolder(prev?.lifts?.[id], entry, now);
+  if (next.upperBack) stampHolder(prev?.upperBack, next.upperBack, now);
+  (next.accessories || []).forEach((a) => {
+    stampHolder((prev?.accessories || []).find((p) => p?.name === a?.name), a, now);
+  });
+}
+
+/* --------------------------------------------------------------------------
    Talking to the server
    --------------------------------------------------------------------------
    Every call to the server fails in one of three ways, and they need different
@@ -228,6 +273,7 @@ class Store {
     this.lastIncoming = new Set(); // ids the last sync replaced with server copies
     this._snapshots = new Map(); // id -> JSON string at last write, to detect changes
     this._timer = null;
+    this.device = null;         // a random id for this browser, so the server can tell devices apart
     // A fresh connection earns a fresh set of quick retries.
     if (typeof window !== 'undefined') window.addEventListener('online', () => { this._retries = 0; });
   }
@@ -236,8 +282,11 @@ class Store {
   _emit(type) { for (const fn of this.listeners) { try { fn(type, this.status()); } catch (e) { console.error(e); } } }
 
   status() {
-    const pending = [...this.docs.values()].filter((d) => d.dirty).length;
+    const dirty = [...this.docs.values()].filter((d) => d.dirty);
+    const pending = dirty.length;
     return {
+      // The oldest change not yet on the server, so the app can warn when one waits too long.
+      pendingSince: pending ? Math.min(...dirty.map((d) => Number(d.updatedAt) || Date.now())) : null,
       configured: !!this.serverUrl,
       // navigator.onLine is optimistic, especially on iOS: trust a failed
       // request over it.
@@ -266,7 +315,15 @@ class Store {
       if (m.k === 'serverUrl') this.serverUrl = String(m.v || '');
       if (m.k === 'lastSyncAt') this.lastSyncAt = Number(m.v) || null;
       if (m.k === 'user') this.user = String(m.v || '') || null;
+      if (m.k === 'device') this.device = String(m.v || '') || null;
     }
+    if (!this.device) {
+      this.device = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`).slice(0, 36);
+      await this._setMeta('device', this.device);
+    }
+    // Ask the browser not to clear this site's storage on its own (Safari can,
+    // after a few idle weeks). Unsent sets live here until the server has them.
+    try { if (navigator.storage?.persist) navigator.storage.persist().catch(() => {}); } catch { /* unsupported */ }
 
     // Default the server to wherever this page came from, which is right when
     // the server is hosting the PWA. In the native app the origin is
@@ -340,10 +397,22 @@ class Store {
       // Documents just replaced by a newer server copy: the state passed in
       // predates them, so writing it back would undo the other device's edit.
       if (except?.has(id)) continue;
-      const serialised = JSON.stringify(body);
-      if (this._snapshots.get(id) === serialised) continue;
+      let serialised = JSON.stringify(body);
+      const before = this._snapshots.get(id);
+      if (before === serialised) continue;
+      if (id.startsWith('session:')) {
+        // Stamp the live state's own objects, so the stamps stay with it.
+        const key = id.slice('session:'.length);
+        const live = state.sessions?.[key];
+        const prev = before ? JSON.parse(before) : null;
+        if (prev) delete prev.hr; // the stored copy carries the heart-rate summary; the live session doesn't
+        stampSession(prev, live, now);
+        body.m = live?.m;
+        Object.assign(body, { ...live, hr: body.hr });
+        serialised = JSON.stringify(body);
+      }
       this._snapshots.set(id, serialised);
-      const row = { id, body, updatedAt: now, dirty: 1 };
+      const row = { id, body, updatedAt: now, dirty: 1, rev: this.docs.get(id)?.rev ?? null };
       this.docs.set(id, row);
       changed.push(row);
     }
@@ -425,39 +494,44 @@ class Store {
     try {
       const dirty = [...this.docs.values()].filter((d) => d.dirty);
       if (dirty.length) {
+        // What was sent, so an edit made while the push is in flight is not marked as sent.
+        const sent = new Map(dirty.map((d) => [d.id, d.updatedAt]));
         const out = await apiFetch(`${this.serverUrl}/api/push`, {
           method: 'POST',
           headers: this._headers({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             // The server refuses the push if it now names someone else.
             user: this.user || undefined,
-            docs: dirty.map((d) => ({ id: d.id, body: d.body, updatedAt: d.updatedAt }))
+            device: this.device || undefined,
+            docs: dirty.map((d) => ({ id: d.id, body: d.body, updatedAt: d.updatedAt, baseRev: d.rev ?? undefined }))
           })
         });
         await this._rememberUser(out.user, out.mode);
 
         const clean = [];
-        for (const id of out.applied) {
+        for (const a of out.applied || []) {
+          const id = typeof a === 'string' ? a : a.id;
           const row = this.docs.get(id);
-          if (row) { row.dirty = 0; clean.push(row); }
+          if (!row) continue;
+          if (typeof a === 'object' && a.rev != null) row.rev = a.rev;
+          if (row.updatedAt === sent.get(id)) row.dirty = 0;
+          clean.push(row);
         }
 
-        // A stale rejection means the server already holds something newer.
-        // Take the server's copy: it is the system of record, and the pull
-        // below would bring it anyway.
-        for (const r of out.rejected || []) {
-          if (r.reason !== 'stale') {
-            console.warn('[sync] rejected', r);
-            continue;
-          }
-          const row = { id: r.id, body: r.serverBody, updatedAt: r.serverUpdatedAt, dirty: 0 };
-          this.docs.set(r.id, row);
-          this._snapshots.set(r.id, JSON.stringify(r.serverBody));
-          clean.push(row);
+        // The server merged our copy with a newer one: take the merged copy.
+        // If this device changed the workout again meanwhile, keep that edit
+        // dirty on its old base, so the next push merges once more.
+        for (const r of out.merged || []) {
+          const row = this.docs.get(r.id);
+          if (row && row.updatedAt !== sent.get(r.id)) { clean.push(row); continue; }
+          const next = { id: r.id, body: r.body, updatedAt: r.updatedAt, dirty: 0, rev: r.rev };
+          this.docs.set(r.id, next);
+          this._snapshots.set(r.id, JSON.stringify(r.body));
+          clean.push(next);
           remoteChanged = true;
           this.lastIncoming.add(r.id);
-          console.warn(`[sync] ${r.id}: server copy was newer, local edit discarded`);
         }
+        for (const r of out.rejected || []) console.warn('[sync] rejected', r);
         await this._writeDocs(clean);
       }
 
@@ -467,10 +541,11 @@ class Store {
       const incoming = [];
       for (const doc of pulled.docs || []) {
         const local = this.docs.get(doc.id);
-        // A dirty local copy that is newer stays put; the next push sends it.
-        if (local?.dirty && local.updatedAt > doc.updatedAt) continue;
-        if (local && local.updatedAt === doc.updatedAt && !local.dirty) continue;
-        const row = { id: doc.id, body: doc.body, updatedAt: doc.updatedAt, dirty: 0 };
+        // An unsent local copy stays put: the next push sends it on its old
+        // base, and the server merges the two.
+        if (local?.dirty) continue;
+        if (local && local.rev != null && local.rev === doc.rev) continue;
+        const row = { id: doc.id, body: doc.body, updatedAt: doc.updatedAt, dirty: 0, rev: doc.rev ?? null };
         this.docs.set(doc.id, row);
         this._snapshots.set(doc.id, JSON.stringify(doc.body));
         incoming.push(row);
@@ -532,6 +607,29 @@ class Store {
     return true;
   }
 
+  /** Earlier versions of a document on the server: { current, versions: [...] }. */
+  async history(id) {
+    if (!this.serverUrl) throw new Error('No server: versions are kept on the server.');
+    return apiFetch(`${this.serverUrl}/api/history?id=${encodeURIComponent(id)}`, { headers: this._headers() });
+  }
+
+  /** Put an earlier version back on the server and on this device. */
+  async restore(id, rev) {
+    if (!this.serverUrl) throw new Error('No server: versions are kept on the server.');
+    const doc = await apiFetch(`${this.serverUrl}/api/restore`, {
+      method: 'POST',
+      headers: this._headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ id, rev, device: this.device || undefined })
+    });
+    const row = { id: doc.id, body: doc.body, updatedAt: doc.updatedAt, dirty: 0, rev: doc.rev };
+    this.docs.set(doc.id, row);
+    this._snapshots.set(doc.id, JSON.stringify(doc.body));
+    await this._writeDocs([row]);
+    this.lastIncoming = new Set([doc.id]);
+    this._emit('remote');
+    return doc;
+  }
+
   /** Current documents reassembled into the app's state shape. */
   toState(defaults) {
     const docMap = {};
@@ -567,6 +665,7 @@ class Store {
     if (!this.db) return;
     await idbTx(this.db, 'docs', 'readwrite', (os) => os.clear());
     await idbTx(this.db, 'meta', 'readwrite', (os) => os.clear());
+    if (this.device) await this._setMeta('device', this.device);
     this.docs.clear();
     this._snapshots.clear();
     this.lastRev = 0;
@@ -582,6 +681,7 @@ class Store {
 
 const SBSStore = {
   Store,
+  stampSession,
   currentProfile,
   setProfile,
   stateToDocs,
