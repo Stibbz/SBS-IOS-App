@@ -109,7 +109,12 @@
     status() {
       return { configured: false, online: true, pending: 0, syncing: false, lastSyncAt: null, error: null, needsSignIn: false };
     }
-    async init(defaults) { this.defaults = defaults; this.state = build(defaults); return this.state; }
+    async init(defaults) {
+      this.defaults = defaults;
+      // #onboarding opens the demo as a brand-new user would see it.
+      this.state = location.hash === '#onboarding' ? JSON.parse(JSON.stringify(defaults)) : build(defaults);
+      return this.state;
+    }
     async persist(state) { this.state = state; }
     async sync() { return null; }
     toState() { return this.state; }
