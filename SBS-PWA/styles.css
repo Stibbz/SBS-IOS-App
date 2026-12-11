@@ -1120,3 +1120,18 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .plan-sum { padding: 9px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; }
 .plan-sum span { font-size: 0.86rem; color: var(--ink-dim); }
 .btn.danger { color: var(--warn); }
+.plan-day { border-radius: var(--r-md); transition: background 0.15s; margin: 0 -8px; padding: 0 8px; }
+.plan-day.drop { background: rgba(91, 141, 239, 0.14); box-shadow: inset 0 0 0 1.5px var(--blue); }
+.plan-lift .grip { color: var(--ink-faint); display: inline-grid; width: 16px; margin-left: -2px; }
+.plan-lift .grip svg { width: 16px; height: 16px; }
+.plan-lift[data-drag] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.plan-lift.lifting { opacity: 0.3; }
+.plan-ghost { position: fixed; z-index: 90; pointer-events: none; display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  background: var(--raised-2); border-radius: var(--r-md); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5); transform: scale(1.03); }
+.plan-ghost .plan-lift-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.plan-ghost .val, .plan-ghost .list-chev { display: none; }
+body.dragging { overflow: hidden; }
+.plan-empty { padding: 12px 0; color: var(--ink-faint); font-size: 0.86rem; border-top: 1px dashed var(--line); }
+.toast { position: fixed; left: 50%; bottom: calc(var(--nav-h) + 16px); transform: translateX(-50%); z-index: 95; background: var(--white);
+  color: var(--on-white); padding: 10px 16px; border-radius: 999px; font-weight: 600; font-size: 0.9rem; transition: opacity 0.4s; white-space: nowrap; }
+.toast.out { opacity: 0; }
