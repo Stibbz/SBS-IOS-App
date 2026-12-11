@@ -654,9 +654,17 @@ const LIFT_COLOR = {
 let activeItem = null;   // key of the exercise page that is open, e.g. 'lift:squat'
 
 function initials(name) {
-  const words = String(name || '?').trim().split(/\s+/).filter(Boolean);
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return (words[0][0] + words[1][0]).toUpperCase();
+  const plain = (n) => {
+    const words = String(n || '?').trim().split(/\s+/).filter(Boolean);
+    if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+    return (words[0][0] + words[1][0]).toUpperCase();
+  };
+  const mine = plain(name);
+  // Bench Press and Block Pulls are both "BP": when another lift in use
+  // shares the initials, fall back to the first two letters of the name.
+  const clash = Object.values(state.config.lifts).some((l) =>
+    Number(l.startTm) > 0 && l.name && l.name !== name && plain(l.name) === mine);
+  return clash ? String(name).trim().slice(0, 2).toUpperCase() : mine;
 }
 
 function avatar(name, color, pct, size) {
