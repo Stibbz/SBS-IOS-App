@@ -205,6 +205,7 @@ class Store {
     this._retries = 0;
     this.syncing = false;
     this.listeners = new Set();
+    this.lastIncoming = new Set(); // ids the last sync replaced with server copies
     this._snapshots = new Map(); // id -> JSON string at last write, to detect changes
     this._timer = null;
     // A fresh connection earns a fresh set of quick retries.
@@ -309,12 +310,15 @@ class Store {
    * that way an unrelated session never gets a new updatedAt and never causes
    * a spurious conflict.
    */
-  async persist(state) {
+  async persist(state, { except } = {}) {
     const next = stateToDocs(state);
     const now = Date.now();
     const changed = [];
 
     for (const [id, body] of Object.entries(next)) {
+      // Documents just replaced by a newer server copy: the state passed in
+      // predates them, so writing it back would undo the other device's edit.
+      if (except?.has(id)) continue;
       const serialised = JSON.stringify(body);
       if (this._snapshots.get(id) === serialised) continue;
       this._snapshots.set(id, serialised);
@@ -395,6 +399,7 @@ class Store {
     this.syncing = true;
     this._emit('sync-start');
     let remoteChanged = false;
+    this.lastIncoming = new Set();
 
     try {
       const dirty = [...this.docs.values()].filter((d) => d.dirty);
@@ -429,6 +434,7 @@ class Store {
           this._snapshots.set(r.id, JSON.stringify(r.serverBody));
           clean.push(row);
           remoteChanged = true;
+          this.lastIncoming.add(r.id);
           console.warn(`[sync] ${r.id}: server copy was newer, local edit discarded`);
         }
         await this._writeDocs(clean);
@@ -447,6 +453,7 @@ class Store {
         this.docs.set(doc.id, row);
         this._snapshots.set(doc.id, JSON.stringify(doc.body));
         incoming.push(row);
+        this.lastIncoming.add(doc.id);
         remoteChanged = true;
       }
       if (incoming.length) await this._writeDocs(incoming);

@@ -3162,11 +3162,30 @@ function signIn() {
 }
 
 /** Rebuild state from the store after the server sent us something new. */
+let remotePending = false;
+
+/**
+ * Take in what the last sync brought from the server. Two things must not
+ * happen here: an open sheet's edit landing on a state object that has just
+ * been swapped out (it would vanish), and an edit still waiting on the save
+ * debounce being dropped. So with a sheet open this waits until it closes,
+ * and unsaved edits are written first, except to the documents the server
+ * just replaced.
+ */
 function afterRemoteChange() {
+  if ($('#sheet').classList.contains('open')) {
+    remotePending = true;
+    renderSyncIndicator();
+    return;
+  }
+  remotePending = false;
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    store.persist(state, { except: store.lastIncoming }).catch(() => {});
+  }
   state = seedLifts(store.toState(defaultState()));
   invalidateTm();
-  // Never redraw under an open sheet: the user is mid-entry.
-  if ($('#sheet').classList.contains('open')) { renderSyncIndicator(); return; }
   render();
 }
 
@@ -3378,6 +3397,9 @@ function closeSheet() {
   // Back to where you were, if that element is still on screen.
   if (sheetOpener && document.contains(sheetOpener)) sheetOpener.focus({ preventScroll: true });
   sheetOpener = null;
+  // A sync arrived while the sheet was up. Wait for whatever the sheet's
+  // button does after closing (it runs straight after this) to be applied.
+  if (remotePending) setTimeout(() => { if (!$('#sheet').classList.contains('open')) afterRemoteChange(); }, 0);
 }
 
 /** A list of choices, one tap to pick. Replaces native selects. */
