@@ -132,6 +132,20 @@ const ok = (cond, label) => {
   await page.evaluate(() => { view = 'progress'; render(); });
   ok(await page.locator('.insight').count() > 0, 'Progress renders with no data');
 
+  // Planner rules: refused moves say why, accessory rows are capped, each listed exercise is used once
+  await page.evaluate(() => { state.config.frequency = '3x'; state.config.dayOf = {}; state.config.extras = []; invalidateTm(); });
+  ok(await page.evaluate(() => /DB Bench/.test(dropProblem('lift:bench', 0)?.text || '')), 'Bench refused on a day that has a bench auxiliary');
+  ok(await page.evaluate(() => !!dropProblem('lift:squat', 2)), 'Squat refused on the deadlift day');
+  ok(await page.evaluate(() => dropProblem('lift:deadliftAux', 1) === null), 'RDL allowed on the bench day');
+  ok(await page.evaluate(() => {
+    const x = dayExtras()[0];
+    x.accessories = [1, 2, 3].map((n) => ({ name: `Curl ${n}`, sets: 3, reps: '10–15', muscles: ['Biceps'] }));
+    const full = !!placeProblem({ name: 'Calf raises', accessory: true }, 0);
+    x.accessories = [];
+    return full;
+  }), 'A fourth accessory on a day is refused');
+  ok(await page.evaluate(() => E.ALL_SLOTS.every((s) => E.ALTERNATIVES[s.id].includes(s.defaultName))), 'Every default is on its slot list');
+
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
   await browser.close();
   process.exit(failures ? 1 : 0);

@@ -17,7 +17,7 @@ Concretely, that means:
 - **No support.** Issues and pull requests may be ignored entirely.
 - **No stability.** Data formats, APIs and file layout change whenever convenient. There
   is no migration story and no deprecation policy.
-- **Thin testing.** The programming maths is covered by 48 assertions checked against the
+- **Thin testing.** The programming maths is covered by 63 assertions checked against the
   original spreadsheet, and that part is solid. Everything around it — sync, UI, the
   Bluetooth layer, the iOS build — has been exercised far less, and some of it has never
   run on real hardware at all.
@@ -77,7 +77,7 @@ screen and synced to a server on the home LAN. A native iPhone app exists but is
 
 | Part | State |
 | --- | --- |
-| SBS engine | Working, 48 assertions passing against the spreadsheet |
+| SBS engine | Working, 63 assertions passing against the spreadsheet |
 | PWA — logging, rest timers, progress | Working, verified in a browser |
 | Sync server | Working. Push/pull, incremental sync, stale-write rejection, path traversal all tested. **Deployed** on the always-on home server |
 | Cross-device sync | Working. Verified: data survives wiping a device and comes back from the server |
@@ -125,7 +125,7 @@ Then check the engine still agrees with the spreadsheet:
 node -e "require('./SBS-PWA/engine.js').selfTest().forEach(f => console.log(f))"
 ```
 
-Silence means all 48 assertions passed.
+Silence means all 63 assertions passed.
 
 For a UI check on synthetic data (needs Playwright with Chromium; CI does not run it):
 
