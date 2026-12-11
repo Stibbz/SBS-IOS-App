@@ -41,7 +41,9 @@ function defaultState() {
       mainLiftFloorRir: 2,
       lifts: {}
     },
-    cycle: { startedOn: null, currentWeek: 1 },
+    cycle: { startedOn: null, currentWeek: 1, number: 1 },
+    // Finished cycles, newest last: the review snapshot taken when each ended.
+    cycles: [],
     sessions: {},
     hrSessions: {}
   };
@@ -87,7 +89,24 @@ const hasTm = (liftId) => Number(state.config.lifts[liftId]?.startTm) > 0;
     without one is not in the program yet, so it must not hold a day open. */
 const days = () => (E.SPLITS[state.config.frequency] || E.SPLITS['3x'])
   .map((d) => ({ ...d, lifts: d.lifts.filter(hasTm) }));
-const sessionKey = (week, dayIndex) => `${week}-${dayIndex}`;
+/* Sessions are filed by week and day. Cycle 1 keeps the original "week-day"
+   keys; later cycles prefix theirs ("c2:week-day"), so an earlier cycle's log
+   stays on file, untouched, after the next one starts. */
+const cycleNo = () => Math.max(1, Math.floor(Number(state.cycle?.number) || 1));
+const sessionKey = (week, dayIndex) => `${cycleNo() > 1 ? `c${cycleNo()}:` : ''}${week}-${dayIndex}`;
+function parseSessionKey(key) {
+  const m = /^(?:c(\d+):)?(\d+)-(\d+)$/.exec(key);
+  return m ? { cycle: Number(m[1] || 1), week: Number(m[2]), dayIndex: Number(m[3]) } : null;
+}
+/** This cycle's sessions as { key, session, week, dayIndex }. */
+function cycleSessions() {
+  const out = [];
+  for (const [key, session] of Object.entries(state.sessions)) {
+    const k = parseSessionKey(key);
+    if (k && k.cycle === cycleNo()) out.push({ key, session, week: k.week, dayIndex: k.dayIndex });
+  }
+  return out;
+}
 
 function dayIndexFor(liftId) {
   return (E.SPLITS[state.config.frequency] || E.SPLITS['3x']).findIndex((d) => d.lifts.includes(liftId));
@@ -540,6 +559,7 @@ function render() {
   else if (view === 'summary') renderSummary(root);
   else if (view === 'lift') renderLiftDetail(root);
   else if (view === 'history') renderHistory(root);
+  else if (view === 'review') renderReview(root);
   else if (view === 'today') renderToday(root);
   else if (view === 'exercise') renderExercisePage(root);
   else if (view === 'program') renderProgram(root);
@@ -1708,7 +1728,10 @@ function openSetEditor(cfg) {
 }
 
 function summariseSession(week, dayIndex) {
-  const session = state.sessions[sessionKey(week, dayIndex)];
+  return summariseSessionOf(state.sessions[sessionKey(week, dayIndex)]);
+}
+
+function summariseSessionOf(session) {
   let setsDone = 0;
   let volume = 0;
   let first = null;
@@ -2122,13 +2145,12 @@ function liftHistory(liftId, beforeWeek = E.TOTAL_WEEKS + 1) {
 /** Same-named upper back or accessory work in earlier sessions, newest first. */
 function namedHistory(name, exclude) {
   const out = [];
-  for (const [key, s] of Object.entries(state.sessions)) {
+  for (const { key, session: s, week: w, dayIndex: d } of cycleSessions()) {
     if (key === exclude) continue;
     const holders = [s.upperBack, ...(s.accessories || [])].filter((h) => h?.name === name);
     for (const h of holders) {
       const sets = (h.sets || []).filter((x) => x.done && x.reps != null);
       if (!sets.length) continue;
-      const [w, d] = key.split('-').map(Number);
       out.push({ week: w, dayIndex: d, sets, at: sessionTime(s) });
     }
   }
@@ -2197,7 +2219,7 @@ function renderHome(root) {
   const next = nextWorkout();
   const w = next ? next.week : E.TOTAL_WEEKS;
   header(root, {
-    eyebrow: `${fmtDate(new Date(), { weekday: 'long' })} · Week ${w} of ${E.TOTAL_WEEKS}`,
+    eyebrow: `${fmtDate(new Date(), { weekday: 'long' })} · ${cycleNo() > 1 ? `Cycle ${cycleNo()} · ` : ''}Week ${w} of ${E.TOTAL_WEEKS}`,
     title: 'Home'
   });
 
@@ -2205,10 +2227,12 @@ function renderHome(root) {
   const card = el('section', 'card next-card');
   if (!next) {
     card.appendChild(el('span', 'tag done', 'CYCLE COMPLETE'));
-    card.appendChild(el('h2', 'next-title', 'All 21 weeks done'));
-    card.appendChild(el('div', 'card-note', 'Your progress page has every training max. To run it again, set new starting maxes in Settings.'));
+    card.appendChild(el('h2', 'next-title', `Cycle ${cycleNo()} done`));
+    card.appendChild(el('div', 'card-note', `All ${E.TOTAL_WEEKS} weeks, deload included. Cycle ${cycleNo() + 1} picks up from the training maxes you finished on.`));
+    card.appendChild(btn('btn cta', `See your cycle review`, () => openReview(null)));
     root.appendChild(card);
   } else {
+    if (next.week === E.TOTAL_WEEKS && !next.inProgress) root.appendChild(reviewTeaser());
     const day = days()[next.dayIndex];
     const when = whenLabel(scheduleDate(next.week, next.dayIndex));
     const top = el('div', 'next-top');
@@ -2273,7 +2297,7 @@ function renderHome(root) {
   const cyc = el('section', 'card');
   const nextDeload = [7, 14, 21].find((x) => x >= w);
   const head = el('div', 'cycle-head');
-  head.innerHTML = `<span>Cycle</span><span>Week ${w} of ${E.TOTAL_WEEKS}${nextDeload && nextDeload !== w ? ` · deload in week ${nextDeload}` : E.isDeloadWeek(w) ? ' · deload' : ''}</span>`;
+  head.innerHTML = `<span>Cycle ${cycleNo()}</span><span>Week ${w} of ${E.TOTAL_WEEKS}${nextDeload && nextDeload !== w ? ` · deload in week ${nextDeload}` : E.isDeloadWeek(w) ? ' · deload' : ''}</span>`;
   cyc.appendChild(head);
   const bar = el('div', 'cycle-bar');
   for (let x = 1; x <= E.TOTAL_WEEKS; x++) {
@@ -2309,8 +2333,7 @@ function renderHome(root) {
 /** Every workout with something logged, newest first. */
 function loggedWorkouts() {
   const out = [];
-  for (const [key, s] of Object.entries(state.sessions)) {
-    const [wk, d] = key.split('-').map(Number);
+  for (const { session: s, week: wk, dayIndex: d } of cycleSessions()) {
     if (!days()[d] || !sessionStarted(wk, d)) continue;
     out.push({ week: wk, dayIndex: d, at: sessionTime(s) || 0 });
   }
@@ -2868,6 +2891,202 @@ function liftEditor(card) {
   group('Auxiliaries · 5 points lower', E.AUX_SLOTS);
 }
 
+/* ---------- Cycle review ------------------------------------------------ */
+
+/*
+ * The review is a snapshot of numbers worked out from the log: what the
+ * cycle added to each training max, and how much work it took. Starting the
+ * next cycle saves the snapshot and carries each final training max over as
+ * the new starting max, as you would by typing them into a fresh copy of the
+ * spreadsheet. The finished cycle's sessions stay on file under their own keys.
+ */
+let reviewOf = null;   // null: the current cycle; a number: a finished one
+
+function openReview(number) {
+  reviewOf = number;
+  view = 'review';
+  render();
+  window.scrollTo(0, 0);
+}
+
+function localDateStr(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Lifts in the program now, in day order. */
+function programLifts() {
+  const seen = [];
+  for (const d of days()) for (const id of d.lifts) if (!seen.includes(id)) seen.push(id);
+  return seen;
+}
+
+function cycleReview() {
+  let workouts = 0, sets = 0, volume = 0, weeks = 0, first = null, last = null;
+  for (const c of cycleSessions()) {
+    if (!days()[c.dayIndex]) continue;
+    const st = summariseSessionOf(c.session);
+    if (!st.setsDone) continue;
+    if (sessionDone(c.week, c.dayIndex)) workouts++;
+    sets += st.setsDone;
+    volume += st.volume;
+    weeks = Math.max(weeks, c.week);
+    const t = sessionTime(c.session);
+    if (t && (!first || t < first)) first = t;
+    if (t && (!last || t > last)) last = t;
+  }
+  const repOuts = { up: 0, held: 0, down: 0 };
+  const lifts = programLifts().map((id) => {
+    const hist = liftHistory(id);
+    for (const h of hist) {
+      if (h.factor == null) continue;
+      repOuts[h.factor > 0 ? 'up' : h.factor < 0 ? 'down' : 'held']++;
+    }
+    return {
+      id,
+      name: state.config.lifts[id]?.name || id,
+      start: Number(state.config.lifts[id]?.startTm) || 0,
+      end: trainingMax(id, E.TOTAL_WEEKS + 1),
+      best: hist.length ? Math.max(...hist.map((h) => h.best)) : null
+    };
+  });
+  return {
+    number: cycleNo(),
+    startedOn: state.cycle.startedOn || null,
+    endedOn: last ? localDateStr(new Date(last)) : null,
+    units: state.profile.units,
+    workouts, sets, volume, weeks, lifts, repOuts
+  };
+}
+
+/** Where the cycle stands: 'training', 'deload' (only the last week left) or 'done'. */
+function cyclePhase() {
+  const next = nextWorkout();
+  if (!next) return 'done';
+  return next.week === E.TOTAL_WEEKS ? 'deload' : 'training';
+}
+
+function reviewTeaser() {
+  const card = el('section', 'card review-teaser');
+  card.appendChild(el('span', 'tag main', `CYCLE ${cycleNo()} · 20 WEEKS DONE`));
+  card.appendChild(el('h2', 'next-title', 'The hard part is over'));
+  card.appendChild(el('div', 'card-note', `One deload week to go, then cycle ${cycleNo() + 1} starts from your new training maxes.`));
+  card.appendChild(btn('btn ghost block', 'See your cycle review', () => openReview(null)));
+  return card;
+}
+
+function renderReview(root) {
+  const past = reviewOf != null ? (state.cycles || []).find((c) => c.number === reviewOf) : null;
+  if (reviewOf != null && !past) { reviewOf = null; }
+  const r = past || cycleReview();
+  const phase = past ? 'archived' : cyclePhase();
+  const units = r.units || state.profile.units;
+
+  const bar = el('div', 'topbar');
+  const back = btn('round-btn', null, () => { view = past ? 'settings' : 'home'; render(); window.scrollTo(0, 0); });
+  back.innerHTML = ICONS.back;
+  back.setAttribute('aria-label', 'Back');
+  bar.appendChild(back);
+  bar.appendChild(el('span', 'spacer'));
+  bar.appendChild(syncPillButton());
+  root.appendChild(bar);
+
+  const hero = el('div', 'summary-hero');
+  const check = el('span', `summary-check${phase === 'training' ? ' open' : ''}`);
+  check.innerHTML = ICONS.check;
+  hero.appendChild(check);
+  const range = [r.startedOn, r.endedOn].filter(Boolean).map((d) => fmtDate(new Date(`${d}T12:00:00`), { day: 'numeric', month: 'short' })).join(' – ');
+  hero.appendChild(el('div', 'page-eyebrow', [`Cycle ${r.number}`, range].filter(Boolean).join(' · ')));
+  hero.appendChild(el('h1', null, phase === 'training' ? 'Cycle so far' : 'Cycle complete'));
+  root.appendChild(hero);
+
+  const vol = r.volume >= 1000 ? `${fmtNum(Math.round(r.volume / 100) / 10)}<small> t</small>` : `${Math.round(r.volume)}<small> ${esc(units)}</small>`;
+  const tiles = el('div', 'stat-tiles');
+  tiles.innerHTML = `<div><b>${r.workouts}</b><span>Workouts</span></div>`
+    + `<div><b>${r.sets}</b><span>Sets</span></div>`
+    + `<div><b>${vol}</b><span>Volume</span></div>`;
+  root.appendChild(tiles);
+
+  // Training maxes, start to finish
+  const gained = r.lifts.filter((l) => l.start > 0 && l.end > l.start);
+  const avgPct = gained.length ? gained.reduce((a, l) => a + (l.end / l.start - 1), 0) / r.lifts.filter((l) => l.start > 0).length : 0;
+  root.appendChild(el('h2', 'section-title', avgPct > 0 ? `Training maxes · +${(avgPct * 100).toFixed(1)}% on average` : 'Training maxes'));
+  const list = el('section', 'card list');
+  for (const l of r.lifts) {
+    const row = el('div', 'change-item');
+    const head = el('div', 'change-item-head');
+    head.appendChild(avatar(l.name, LIFT_COLOR[l.id] || 'blue', 1, 'small'));
+    const text = el('span', 'grow');
+    const endR = Math.round(l.end * 10) / 10;
+    text.innerHTML = `<b>${esc(l.name)}</b><span>${esc(fmtNum(l.start))} → ${esc(fmtNum(endR))} ${esc(units)}${l.best ? ` · best e1RM ${esc(fmtNum(Math.round(l.best)))}` : ''}</span>`;
+    head.appendChild(text);
+    const diff = endR - l.start;
+    const d = el('span', `delta ${diff > 0.01 ? 'up' : diff < -0.01 ? 'down' : 'flat'}`);
+    d.textContent = Math.abs(diff) < 0.01 ? 'held' : `${diff > 0 ? '+' : '−'}${fmtNum(Math.abs(Math.round(diff * 10) / 10))}`;
+    head.appendChild(d);
+    row.appendChild(head);
+    list.appendChild(row);
+  }
+  root.appendChild(list);
+
+  const ro = r.repOuts || { up: 0, held: 0, down: 0 };
+  const roTotal = ro.up + ro.held + ro.down;
+  if (roTotal) {
+    root.appendChild(el('h2', 'section-title', 'Last sets'));
+    const c = el('section', 'card');
+    const split = el('div', 'stat-tiles inset');
+    split.innerHTML = `<div><b>${ro.up}</b><span>Beat target</span></div><div><b>${ro.held}</b><span>Hit it</span></div><div><b>${ro.down}</b><span>Fell short</span></div>`;
+    c.appendChild(split);
+    c.appendChild(el('div', 'card-note', ro.up >= ro.down
+      ? 'Beating the target is what moves a training max up. Most weeks you did.'
+      : 'Falling short brings the training max down a little, so the next weeks fit. That is the program working.'));
+    root.appendChild(c);
+  }
+
+  if (past) return;
+
+  // What happens next
+  root.appendChild(el('h2', 'section-title', 'What\'s next'));
+  const nextCard = el('section', 'card');
+  const n = cycleNo() + 1;
+  if (phase === 'deload' || phase === 'training') {
+    nextCard.appendChild(el('div', 'card-note', phase === 'deload'
+      ? `Week ${E.TOTAL_WEEKS} is a deload: every lift at 60% and no last set to failure, so fatigue drops before cycle ${n}.`
+      : `${E.TOTAL_WEEKS - Math.max(0, r.weeks)} weeks left in this cycle. Starting cycle ${n} now ends it early.`));
+  }
+  nextCard.appendChild(el('div', 'card-note', `Cycle ${n} starts from these training maxes:`));
+  const tms = el('div', 'review-next');
+  for (const l of r.lifts) tms.appendChild(el('div', 'review-tm')).innerHTML = `<span>${esc(l.name)}</span><b>${esc(fmtWeight(Math.round(l.end * 10) / 10))}</b>`;
+  nextCard.appendChild(tms);
+  const label = phase === 'done' ? `Start cycle ${n}` : phase === 'deload' ? `Skip the deload, start cycle ${n}` : `End early, start cycle ${n}`;
+  nextCard.appendChild(btn(`btn ${phase === 'done' ? 'cta' : 'ghost block'}`, label, () => confirmNextCycle(r)));
+  root.appendChild(nextCard);
+}
+
+function confirmNextCycle(r) {
+  const n = cycleNo() + 1;
+  openConfirmSheet(`Start cycle ${n}?`,
+    `Week 1 starts today with the training maxes above. Cycle ${cycleNo()}'s log and this review stay under Settings. `
+    + 'The return-to-lifting ramp is switched off for the new cycle.',
+    () => startNextCycle(r), `Start cycle ${n}`);
+}
+
+function startNextCycle(r) {
+  const snap = { ...r, endedOn: r.endedOn || localDateStr() };
+  state.cycles = [...(state.cycles || []).filter((c) => c.number !== snap.number), snap];
+  for (const l of snap.lifts) {
+    if (l.end > 0) state.config.lifts[l.id].startTm = Math.round(l.end * 100) / 100;
+  }
+  state.config.ramp = { ...state.config.ramp, enabled: false };
+  state.cycle = { ...state.cycle, number: snap.number + 1, startedOn: localDateStr(), currentWeek: 1 };
+  viewWeek = null;
+  reviewOf = null;
+  invalidateTm();
+  save();
+  view = 'home';
+  render();
+  window.scrollTo(0, 0);
+}
+
 /* ---------- Setup ------------------------------------------------------- */
 
 function frequencyItems() {
@@ -2876,7 +3095,7 @@ function frequencyItems() {
 
 function setFrequency(v) {
   if (v === state.config.frequency) return;
-  const logged = Object.values(state.sessions).some((x) =>
+  const logged = cycleSessions().map((c) => c.session).some((x) =>
     Object.values(x.lifts || {}).some((e) => e.sets?.some((st) => st.done)));
   // Sessions are filed by day number, and a lift's history and training max
   // are read from its day. A new split puts lifts on other days, so logged
@@ -2987,7 +3206,7 @@ function renderSettings(root) {
   // Only worth the top spot once there is someone to switch to.
   if (people && people.profiles.length > 1) root.appendChild(renderPeopleCard());
 
-  const cycle = settingsCard('Cycle');
+  const cycle = settingsCard(`Cycle ${cycleNo()}`);
   const weekItems = [];
   for (let w = 1; w <= E.TOTAL_WEEKS; w++) weekItems.push({ value: w, label: `Week ${w}`, sub: weekLabel(w) });
   cycle.appendChild(formRow('Current week', pickerButton('Current week', weekItems, Number(state.cycle.currentWeek) || 1, (w) => {
@@ -3012,6 +3231,15 @@ function renderSettings(root) {
     step: 1, min: 70, max: 100, fmt: (v) => `${v}%`,
     onChange: (v) => { state.config.singleAt8Pct = v / 100; invalidateTm(); save(); }
   }), 'A single at RPE 8 is about 90% of a true 1RM.'));
+  const review = btn('list-row', null, () => openReview(null));
+  review.innerHTML = `<span class="grow"><b>Cycle review</b><span>How this cycle went, and starting cycle ${cycleNo() + 1}</span></span><span class="list-chev">${ICONS.next}</span>`;
+  cycle.appendChild(review);
+  for (const past of [...(state.cycles || [])].reverse()) {
+    const row = btn('list-row', null, () => openReview(past.number));
+    const range = [past.startedOn, past.endedOn].filter(Boolean).map((d) => fmtDate(new Date(`${d}T12:00:00`), { day: 'numeric', month: 'short', year: 'numeric' })).join(' – ');
+    row.innerHTML = `<span class="grow"><b>Cycle ${past.number}</b><span>${esc(range || `${past.workouts} workouts`)}</span></span><span class="list-chev">${ICONS.next}</span>`;
+    cycle.appendChild(row);
+  }
   root.appendChild(cycle);
 
   const ramp = settingsCard('Proximity to failure');

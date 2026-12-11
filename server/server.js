@@ -127,7 +127,8 @@ const upsertDoc = db.prepare(`
                                       rev = excluded.rev
 `);
 
-const VALID_ID = /^(config|session:\d{1,2}-\d{1,2})$/;
+// Cycle 1 keeps "session:week-day"; later cycles prefix the cycle: "session:c2:week-day".
+const VALID_ID = /^(config|session:(c\d{1,3}:)?\d{1,2}-\d{1,2})$/;
 
 /* --------------------------------------------------------------------------
    Who is asking

@@ -87,11 +87,13 @@ const ok = (cond, label) => {
   // End of the cycle
   await page.evaluate(() => fillWeeks(21));
   await home();
-  ok((await text('.next-title')) === 'All 21 weeks done', 'Cycle complete after week 21');
+  ok((await text('.next-title')) === 'Cycle 1 done', 'Cycle complete after week 21');
   await page.evaluate(() => { openSummary(21, 2); });
   ok((await text('h1')) === 'Workout complete', 'Week 21 summary renders');
   await page.evaluate(() => { view = 'lift'; activeLift = 'bench'; render(); });
   ok((await text('h1')) === 'Bench Press', 'Lift page renders at cycle end');
+  await page.evaluate(() => openReview(null));
+  ok((await text('h1')) === 'Cycle complete', 'Cycle review renders');
 
   // Guard rails
   await page.evaluate(() => { view = 'settings'; render(); });
@@ -99,6 +101,17 @@ const ok = (cond, label) => {
   await page.click('.sheet .pick >> nth=2');
   ok((await text('.sheet h2')) === 'Change training days mid-cycle?', 'Split change asks first');
   await page.click('.sheet .btn.ghost');
+
+  // Next cycle: maxes carry over, cycle 1's log stays on file
+  const endTm = await page.evaluate(() => trainingMax('squat', 22));
+  const kept = await page.evaluate(() => Object.keys(state.sessions).length);
+  await page.evaluate(() => { openReview(null); });
+  await page.click('text=/^Start cycle 2$/');
+  await page.click('.sheet button:has-text("Start cycle 2")');
+  ok((await text('.next-title')) === 'Day 1 · Week 1', 'Cycle 2 starts at week 1');
+  ok(Math.abs(await page.evaluate(() => state.config.lifts.squat.startTm) - endTm) < 0.01, 'Cycle 2 starts from the final training max');
+  ok(await page.evaluate((n) => Object.keys(state.sessions).length === n && state.cycles.length === 1, kept), 'Cycle 1 sessions and review kept');
+  await page.evaluate(() => { state.cycle.number = 1; state.cycles = []; invalidateTm(); });
 
   // Nothing logged
   await page.evaluate(() => { state.sessions = {}; invalidateTm(); });
