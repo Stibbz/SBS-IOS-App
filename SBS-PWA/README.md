@@ -28,6 +28,16 @@ Open the server's HTTPS address in Safari → Share → **Add to Home Screen**. 
 launches full screen with no browser chrome, and with the service worker registered it
 opens and logs with no signal, then syncs when it can reach the server again.
 
+### Updates
+A new version downloads in the background the next time the app opens. When it is
+ready, an **Update** button appears in the top bar; tap it to reload into the new
+version. It never reloads by itself, so a running rest timer is not lost.
+
+### Design-review demo
+`node SBS-PWA/demo/build-artifact.js > demo.html` builds one self-contained page of the
+app running on made-up training data, with nothing saved or synced. It is what the
+design-review artifact shows.
+
 ### Local testing, no phone
 ```
 python -m http.server 8777 --directory SBS-PWA
