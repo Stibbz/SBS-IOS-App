@@ -194,6 +194,25 @@ const ok = (cond, label) => {
     state.sessions = saved; chooseProgram(before); invalidateTm();
     return up && hold && down;
   }), 'Sets to RIR: 7 sets +2%, 5 hold, 3 sets -5%');
+  // Linear Progression: its own slots and days, steeper RIR table, no deloads
+  ok(await page.evaluate(() => {
+    const before = programId();
+    chooseProgram('lp');
+    const saved = state.sessions; state.sessions = {};
+    state.config.lifts.squat.startTm = 100; state.config.lifts.back3.startTm = 80; invalidateTm();
+    const onDay1 = days()[0].lifts.includes('back3');
+    const plan = liftPlan('squat', 1);
+    const sess = ensureSession(1, dayIndexFor('squat'));
+    sess.lifts.squat = { sets: plan.sets.map((x) => ({ weight: x.weight, reps: x.targetReps, done: true, at: 1 })) };
+    sess.lifts.squat.sets[2].rir = 2; invalidateTm();
+    const up = Math.abs(trainingMax('squat', 2) - 103) < 1e-9;
+    const names = state.config.lifts.squatAux2.name === 'Squat' && state.config.lifts.ohp.name === 'Push Press';
+    const back = liftPlan('back3', 1).weight === 60;
+    const r = onDay1 && up && names && back && plan.weight === 87.5 && plan.sets.length === 3 && plan.normalReps === 3
+      && plan.rirTarget === 0 && !E.isDeloadWeek(7) && !liftPlan('squat', 7).deload;
+    state.sessions = saved; state.config.lifts.back3.startTm = null; chooseProgram(before); invalidateTm();
+    return r;
+  }), 'Linear Progression: 3×3 at 87.5%, back lifts on its days, +3% for 2 RIR, no deload');
   // Every ready program renders home, workout, progress and plan without errors
   for (const id of await page.evaluate(() => E.PROGRAM_LIST.filter((x) => x.ready).map((x) => x.id))) {
     await page.evaluate((pid) => { chooseProgram(pid); for (const v of ['home', 'today', 'progress', 'plan', 'settings']) { view = v; render(); } }, id);
