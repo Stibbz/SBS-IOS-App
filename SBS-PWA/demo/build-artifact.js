@@ -15,7 +15,14 @@ const script = (code) => `<script>\n${code.replace(/<\/script/gi, '<\\/script')}
 
 let html = read('index.html');
 const font = fs.readFileSync(path.join(root, 'fonts/dm-sans.woff2')).toString('base64');
-const css = read('styles.css').replace('url("./fonts/dm-sans.woff2")', `url(data:font/woff2;base64,${font})`);
+const demoCss = `
+.demo-switch { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 60;
+  background: var(--yellow); color: #111; border: 0; border-radius: 999px; padding: 9px 16px; font: 600 0.85rem inherit; font-family: inherit;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.5); }
+.demo-switch { white-space: nowrap; }
+.demo-switch.top { bottom: auto; top: calc(10px + env(safe-area-inset-top)); left: auto; right: 12px; transform: none; padding: 6px 12px; font-size: 0.78rem; }
+.demo-switch[hidden] { display: none; }`;
+const css = demoCss + read('styles.css').replace('url("./fonts/dm-sans.woff2")', `url(data:font/woff2;base64,${font})`);
 
 html = html
   .replace(/<link rel="(manifest|apple-touch-icon|icon)"[^>]*>\n/g, '')

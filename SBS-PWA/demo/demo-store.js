@@ -127,4 +127,37 @@
   }
 
   window.SBSStore.Store = DemoStore;
+
+  /* A demo-only switch on Home: start setup from scratch, or bring the
+     made-up log back. app.js's top-level bindings (state, view, render...)
+     are shared script globals, so this needs no hook in the real app. */
+  function demoSwitch() {
+    const b = document.createElement('button');
+    b.className = 'demo-switch';
+    b.type = 'button';
+    document.body.appendChild(b);
+    const fresh = () => typeof state !== 'undefined' && !state.cycle.startedOn && !isConfigured();
+    const sync = () => {
+      const show = typeof view !== 'undefined' && view === 'home';
+      b.hidden = !show;
+      b.textContent = fresh() ? 'Demo · sample log' : 'Demo · start setup from scratch';
+      b.classList.toggle('top', fresh());
+    };
+    b.addEventListener('click', async () => {
+      if (fresh()) {
+        state = seedLifts(build(store.defaults));
+      } else {
+        await store.wipeLocal();
+        state = seedLifts(defaultState());
+        setupStep = 0;
+      }
+      store.state = state;
+      viewWeek = null; view = 'home';
+      invalidateTm(); render(); window.scrollTo(0, 0); sync();
+    });
+    setInterval(sync, 400);
+    sync();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', demoSwitch);
+  else demoSwitch();
 })();
