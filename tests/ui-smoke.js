@@ -177,6 +177,30 @@ const ok = (cond, label) => {
     return up && down && plan.rirTarget === 3 && plan.sets.length === 5;
   }), 'Last-set RIR: +1% for 2 above target, -5% for two sets missing');
 
+  // Sets to RIR: the set count at the cutoff moves the max
+  ok(await page.evaluate(() => {
+    const before = programId();
+    chooseProgram('strength');
+    const saved = state.sessions; state.sessions = {};
+    state.config.lifts.squat.startTm = 100; invalidateTm();
+    const sess = ensureSession(1, dayIndexFor('squat'));
+    const mk = (n) => Array.from({ length: n }, () => ({ weight: 70, reps: 5, done: true, at: 1 }));
+    sess.lifts.squat = { sets: mk(7), cutoffAt: 7 }; invalidateTm();
+    const up = Math.abs(trainingMax('squat', 2) - 102) < 1e-9;
+    sess.lifts.squat = { sets: mk(5), cutoffAt: 5 }; invalidateTm();
+    const hold = Math.abs(trainingMax('squat', 2) - 100) < 1e-9;
+    sess.lifts.squat = { sets: mk(3), cutoffAt: 3 }; invalidateTm();
+    const down = Math.abs(trainingMax('squat', 2) - 95) < 1e-9;
+    state.sessions = saved; chooseProgram(before); invalidateTm();
+    return up && hold && down;
+  }), 'Sets to RIR: 7 sets +2%, 5 hold, 3 sets -5%');
+  // Every ready program renders home, workout, progress and plan without errors
+  for (const id of await page.evaluate(() => E.PROGRAM_LIST.filter((x) => x.ready).map((x) => x.id))) {
+    await page.evaluate((pid) => { chooseProgram(pid); for (const v of ['home', 'today', 'progress', 'plan', 'settings']) { view = v; render(); } }, id);
+  }
+  await page.evaluate(() => { chooseProgram('hypertrophy'); view = 'home'; render(); });
+  ok(errors.length === 0, 'Every ready program renders its pages');
+
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
   await browser.close();
   process.exit(failures ? 1 : 0);

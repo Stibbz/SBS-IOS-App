@@ -239,6 +239,7 @@ function repOutResult(liftId, week) {
   const entry = liftEntryIn(week, liftId);
   if (!entry?.sets?.length) return null;
   if (E.PROGRAMS[programId()].style === 'lastSetRir') return lastSetRirResult(liftId, week, entry);
+  if (E.PROGRAMS[programId()].style === 'setsToRir') return setsToRirResult(liftId, week, entry);
 
   const isAux = !E.isMainLift(liftId);
   const intensity = E.intensityForWeek(week, isAux);
@@ -278,10 +279,27 @@ function lastSetRirResult(liftId, week, entry) {
   };
 }
 
+/**
+ * Sets-to-RIR programs: the sets done up to and including the one that hit
+ * the cutoff. A finished workout counts what was done even without the tap.
+ */
+function setsToRirResult(liftId, week, entry) {
+  const done = entry.sets.filter((x) => x.done).length;
+  const finished = !!state.sessions[sessionKey(week, liftDayIn(week, liftId))]?.finishedAt;
+  if (!(Number(entry.cutoffAt) > 0) && !(finished && done > 0)) return null;
+  const n = Number(entry.cutoffAt) > 0 ? Number(entry.cutoffAt) : done;
+  const range = E.PROGRAMS[programId()].setRange;
+  const adj = E.setsToRirAdjustment(n);
+  return { kind: 'sets', reps: null, effectiveTarget: null, setsCompleted: n, setRange: range, factor: adj.factor, label: adj.label,
+    text: `${n} set${n === 1 ? '' : 's'} to the cutoff, aim ${range.lower}–${range.upper}` };
+}
+
 /** The day's work for a lift in one line, in its program's terms. */
 function planLine(plan, withWeight) {
   const at = withWeight ? ` at ${fmtWeight(plan.weight)}` : '';
+  if (plan.deload && plan.setRange) return `${plan.setRange.lower}–${plan.setRange.upper} × ${plan.normalReps}${at}`;
   if (plan.deload) return `${plan.sets.length} × ${plan.normalReps}${at}`;
+  if (plan.rirCutoff != null) return `sets of ${plan.normalReps}${at} to ${plan.rirCutoff} RIR, aim ${plan.setRange.lower}–${plan.setRange.upper}`;
   if (plan.rirTarget != null) return `${plan.sets.length} × ${plan.normalReps}${at}, last @ ${plan.rirTarget} RIR`;
   return `${plan.sets.length - 1} × ${plan.normalReps}${at} + ${plan.effectiveRepOut}+`;
 }
@@ -1369,6 +1387,22 @@ function sbsSaysCard(liftId, week, plan) {
     card.appendChild(el('div', 'card-note', `Deload: ${Math.round(plan.intensity * 100)}% of your max, nothing near failure. Your max holds whatever you do.`));
     return card;
   }
+  if (plan.rirCutoff != null) {
+    const r = plan.setRange;
+    card.appendChild(el('div', 'card-note', `Keep doing sets of ${plan.normalReps} until one is at ${plan.rirCutoff} reps in reserve or harder, then stop. `
+      + `The number of sets, counting that one, moves next week's max:`));
+    const tmS = trainingMax(liftId, week);
+    const rowS = el('div', 'outcome-row');
+    for (const n of [r.lower - 1, r.lower, r.upper, r.upper + 1]) {
+      const f = E.setsToRirAdjustment(n).factor;
+      const c = el('span', `outcome ${f > 0 ? 'up' : f < 0 ? 'down' : 'flat'}`);
+      c.innerHTML = `<b>${n}${n === r.upper + 1 ? '+' : ''} sets</b><span>${f === 0 ? 'holds' : `${f > 0 ? '+' : ''}${(f * 100).toFixed(1)}%`}</span>`
+        + `<small>${esc(fmtWeight(E.mround(tmS * (1 + f), 0.5)))}</small>`;
+      rowS.appendChild(c);
+    }
+    card.appendChild(rowS);
+    return card;
+  }
   if (plan.rirTarget != null) {
     card.appendChild(el('div', 'card-note', `Do every set. On the last, rate how many more reps you had in you. ${plan.rirTarget} left is on target; more raises next week's max:`));
     const tmR = trainingMax(liftId, week);
@@ -1494,7 +1528,7 @@ function renderLiftHistory(root, liftId, week) {
 function previousPerformance(liftId, week) {
   for (let w = week - 1; w >= 1; w--) {
     const result = repOutResult(liftId, w);
-    if (result) {
+    if (result?.kind === 'repout') {
       const plan = E.prescribe({
         trainingMax: trainingMax(liftId, w),
         week: w,
@@ -1584,6 +1618,7 @@ function liftSetRow(o, claim) {
       // ticking it asks for the count instead of assuming the target.
       if ((isRepOut && logged.reps == null) || (isRir && logged.rir == null)) { openLiftSetSheet(o); return; }
       completeLiftSet(o, weight, logged.reps ?? prescribed.targetReps ?? null);
+      if (plan.rirCutoff != null && !(Number(entry.cutoffAt) > 0)) openCutoffSheet(o);
     }
   });
 }
@@ -1640,6 +1675,35 @@ function completeLiftSet(o, weight, reps, rir) {
   render();
 }
 
+/**
+ * Sets-to-RIR: after each set, was it at the cutoff? Yes ends the lift and
+ * fixes the set count that moves the max; no puts up another set.
+ */
+function openCutoffSheet(o) {
+  const { entry, index, plan, liftId, week, dayIndex } = o;
+  const n = index + 1;
+  const tm = trainingMax(liftId, week);
+  const stop = E.setsToRirAdjustment(n);
+  openSheet(`Set ${n} done`, (panel) => {
+    panel.appendChild(el('div', 'sheet-lead', `Was that set at ${plan.rirCutoff} reps in reserve or harder?`));
+    const yes = btn('btn repout block big', `Yes, stop at ${n} set${n === 1 ? '' : 's'}`, () => {
+      entry.cutoffAt = n;
+      entry.setCount = n;
+      while (entry.sets.length > n && !entry.sets[entry.sets.length - 1].done) entry.sets.pop();
+      closeSheet(); save(); invalidateTm(); advanceWorkout(week, dayIndex); render();
+    });
+    panel.appendChild(yes);
+    panel.appendChild(el('div', 'card-note', `${stop.label}: training max ${fmtWeight(tm)} → ${fmtWeight(tm * (1 + stop.factor))}.`));
+    const more = btn('btn ghost block big', 'No, another set', () => {
+      if (setCountFor(liftId, week) <= n) entry.setCount = n + 1;
+      ensureLiftEntry(week, dayIndex, liftId);
+      closeSheet(); save(); invalidateTm(); openItem(`lift:${liftId}`);
+    });
+    more.style.marginTop = '10px';
+    panel.appendChild(more);
+  });
+}
+
 /** Weight and reps for a programmed lift's set. */
 function openLiftSetSheet(o) {
   const { entry, index, prescribed, plan, liftId, week } = o;
@@ -1689,6 +1753,7 @@ function openLiftSetSheet(o) {
     onClear: () => {
       Object.assign(logged, { weight: null, reps: null, done: false, at: null });
       delete logged.rir;
+      if (Number(entry.cutoffAt) >= index + 1) delete entry.cutoffAt;
       save();
       invalidateTm();
       render();
@@ -2579,7 +2644,7 @@ function liftProjection(liftId) {
   const reps = [];
   for (let w = 1; w <= E.TOTAL_WEEKS; w++) {
     const r = repOutResult(liftId, w);
-    if (r) reps.push({ week: w, reps: r.reps, target: r.effectiveTarget });
+    if (r?.kind === 'repout') reps.push({ week: w, reps: r.reps, target: r.effectiveTarget });
   }
   return { ...s, pace, projected, factors, reps };
 }
