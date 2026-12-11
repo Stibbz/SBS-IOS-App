@@ -1184,3 +1184,26 @@ body.dragging { overflow: hidden; }
 .prog-body { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 0.9rem; line-height: 1.4; color: var(--ink-dim); }
 .prog-body i { display: block; font-style: normal; font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-faint); }
 .prog-note { color: var(--green); }
+
+/* Logged workouts: workout → exercises → sets */
+.wk-list .wk + .wk { border-top: 1px solid var(--line); }
+.wk-list .wk > .list-row { border-top: 0; }
+.wk-chev { transition: transform 0.15s ease; }
+.wk.open > .list-row .wk-chev, .wk-ex.open > .wk-ex-head .wk-chev { transform: rotate(90deg); }
+.wk-body { padding: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.wk-ex { background: var(--raised); border-radius: 14px; overflow: hidden; }
+.wk-ex-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; text-align: left; }
+.wk-ex-head .grow { display: flex; flex-direction: column; min-width: 0; }
+.wk-ex-head .grow b { font-weight: 600; }
+.wk-ex-head .grow span { font-size: 0.82rem; color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-sets { display: flex; flex-direction: column; padding: 0 12px; }
+.wk-set { display: flex; align-items: center; gap: 12px; padding: 9px 2px; border-top: 1px solid var(--line); width: 100%; text-align: left; font-variant-numeric: tabular-nums; }
+.wk-set-n { width: 64px; color: var(--ink-dim); font-size: 0.85rem; }
+.wk-set.undone .grow { color: var(--ink-faint); }
+.wk-set-mark { color: var(--green); display: inline-grid; }
+.wk-ex.editing .wk-set { cursor: pointer; }
+.wk-ex.editing .wk-set-mark { color: var(--ink-faint); }
+.wk-ex.editing .wk-set:active { background: var(--raised-2); }
+.wk-ex-tools { display: flex; align-items: center; gap: 10px; justify-content: flex-end; padding: 8px 12px 12px; }
+.wk-summary { align-self: flex-start; margin-top: 4px; }
+.wk-set-mark svg { width: 16px; height: 16px; }

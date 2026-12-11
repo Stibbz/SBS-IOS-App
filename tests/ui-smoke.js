@@ -125,6 +125,27 @@ const ok = (cond, label) => {
   ok(await page.evaluate((n) => Object.keys(state.sessions).length === n && state.cycles.length === 1, kept), 'Cycle 1 sessions and review kept');
   await page.evaluate(() => { state.cycle.number = 1; state.cycles = []; invalidateTm(); });
 
+  // Logged workouts open to exercises and sets; Edit fixes a past set and later maxes follow
+  await page.evaluate(() => { view = 'history'; render(); });
+  await page.locator('.wk > .list-row').nth(1).click();
+  await page.locator('.wk-ex-head').first().click();
+  await page.getByRole('button', { name: /^Edit / }).first().click();
+  ok(await page.locator('.wk-ex.editing .wk-set').count() > 0, 'A logged workout expands to its sets, with Edit');
+  ok(await page.evaluate(() => {
+    let r = null, ex = null;
+    for (const w of loggedWorkouts()) {
+      ex = sessionExercises(w.week, w.dayIndex).find((x) => x.kind === 'lift' && repOutResult(x.liftId, w.week)?.kind === 'repout');
+      if (ex) { r = w; break; }
+    }
+    if (!ex) return false;
+    const before = trainingMax(ex.liftId, r.week + 1);
+    const last = ex.entry.sets[ex.entry.sets.length - 1];
+    const keep = last.reps;
+    last.reps = keep + 3; invalidateTm();
+    const after = trainingMax(ex.liftId, r.week + 1);
+    last.reps = keep; invalidateTm(); view = 'home'; render();
+    return after > before;
+  }), 'Correcting a past last set re-flows the next week\'s max');
   // Nothing logged
   await page.evaluate(() => { state.sessions = {}; invalidateTm(); });
   await home();
