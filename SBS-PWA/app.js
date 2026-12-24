@@ -986,8 +986,8 @@ function initials(name) {
   return clash ? String(name).trim().slice(0, 2).toUpperCase() : mine;
 }
 
-/** How a free exercise (upper back, accessory) is loaded, guessed from its name. */
-const freeImplement = (name) => E.implementFromName(name, false);
+/** How a free exercise (upper back, accessory) is loaded: your choice, else guessed from its name. */
+const freeImplement = (name) => state.config.equipment?.[name] || E.implementFromName(name, false);
 
 /**
  * A lift's avatar: a ring that fills as sets are done, around a drawing of
@@ -997,7 +997,7 @@ const freeImplement = (name) => E.implementFromName(name, false);
 function avatar(name, color, pct, size, implement) {
   const a = el('span', `avatar c-${color}${size ? ` ${size}` : ''}`);
   a.style.setProperty('--p', String(Math.max(0, Math.min(1, pct || 0))));
-  const glyph = implement && G.glyph(G.gearOf(name, implement));
+  const glyph = implement && G.glyph(implement);
   if (glyph) {
     a.classList.add('has-glyph');
     a.dataset.implement = implement;
@@ -1308,14 +1308,16 @@ function liftCardBody(body, week, it) {
   const ticks = entry.warmup || [];
   const warmPending = warm.length && !entry.warmupSkipped && warm.some((_, i) => !ticks[i]);
 
+  const strip = liftLoadStrip(liftId, plan, entry, warmPending ? warm.find((_, i) => !ticks[i]).weight : null);
+  if (strip) body.appendChild(strip);
+
   const list = el('section', `sets-list c-${it.color}`);
   if (warm.length && !entry.warmupSkipped) {
     let claimedWarm = false;
     warm.forEach((x, i) => {
       const done = !!ticks[i];
       const st = done ? 'done' : (!claimedWarm ? (claimedWarm = true, 'next') : null);
-      const gear = G.gearOf(plan.liftName, implementOf(liftId));
-      const per = loadingNote(x.weight, implementOf(liftId), false, gear);
+      const per = loadingNote(x.weight, implementOf(liftId), false, plan.liftName);
       const toggle = () => {
         primeAudio();
         entry.warmup = warm.map((_, j) => (j === i ? !done : !!ticks[j]));
@@ -1329,12 +1331,8 @@ function liftCardBody(body, week, it) {
         sub: per,
         state: st,
         id: `w${i}`,
-        gear,
         onTap: toggle,
-        onOptions: toggle,
-        loadFor: x.weight,
-        loadTitle: `Warm-up ${i + 1}`,
-        loadImplement: implementOf(liftId)
+        onOptions: toggle
       });
       row.classList.add('is-warmup');
       list.appendChild(row);
@@ -1376,7 +1374,7 @@ function freeCardBody(body, week, it) {
     body.appendChild(el('div', 'card-note', 'Pick today\'s row or pull-up above, and last time\'s numbers carry forward.'));
     return;
   }
-  body.appendChild(freeSetList(week, it));
+  body.append(...[freeLoadStrip(it.holder), freeSetList(week, it)].filter(Boolean));
   const row = el('div', 'ex-actions');
   row.appendChild(addFreeSetButton(it.holder));
   body.appendChild(row);
@@ -1504,6 +1502,9 @@ function renderLiftPage(root, title, week, it) {
     if (warm) root.appendChild(warm);
   }
   if (entry.notes) root.appendChild(el('div', 'ex-note', entry.notes));
+
+  const strip = liftLoadStrip(liftId, plan, entry);
+  if (strip) root.appendChild(strip);
 
   const list = el('section', `sets-list c-${it.color}`);
   let nextClaimed = false;
@@ -1711,7 +1712,7 @@ function previousSet(liftId, week, index) {
  * the row, or tapping its text, opens the options; swiping it left uncovers
  * Delete. Everything a gesture does is in the options too, for the keyboard.
  */
-function setRow({ id, label, reps, weight, sub, state: st, repOut, onTap, onOptions, onDelete, deleteLabel, loadFor, loadTitle, loadImplement, gear }) {
+function setRow({ id, label, reps, weight, sub, state: st, repOut, onTap, onOptions, onDelete, deleteLabel, onStep, stepFrom }) {
   const row = el('div', 'set');
   if (st) row.classList.add(`is-${st}`);
   if (repOut) row.classList.add('is-repout');
@@ -1731,15 +1732,15 @@ function setRow({ id, label, reps, weight, sub, state: st, repOut, onTap, onOpti
   body.setAttribute('aria-label', `${label}: ${logged ? reps.circle : reps.text} reps at ${weight} ${state.profile.units}. Options`);
   row.appendChild(body);
 
-  // The drawing opens the breakdown for whatever this lift is loaded with,
-  // and that sheet warns when the weight cannot actually be made.
-  const pic = G.rowPicture(gear, loadFor, state.profile);
-  if (pic) {
-    const opens = loadFor != null && E.IMPLEMENT_GRAPHIC[loadImplement || 'barbell'];
-    const bar = opens ? btn('barbell-btn', null, () => openLoadSheet(loadFor, loadImplement, loadTitle || label)) : el('span', 'barbell-btn');
-    bar.innerHTML = `<span class="barbell">${pic}</span>`;
-    if (opens) bar.setAttribute('aria-label', `${E.IMPLEMENT_LABELS[loadImplement || 'barbell']} loading for ${fmtNum(loadFor)} ${state.profile.units}`);
-    row.appendChild(bar);
+  if (onStep) {
+    const step = el('div', 'rep-step');
+    const less = btn('rep-less', '−', () => onStep(-1));
+    less.setAttribute('aria-label', `${label}: one rep fewer`);
+    less.disabled = stepFrom <= (logged ? 0 : 1);
+    const more = btn('rep-more', '+', () => onStep(1));
+    more.setAttribute('aria-label', `${label}: one rep more`);
+    step.append(less, more, el('small', null, 'reps'));
+    row.appendChild(step);
   }
   onHold(row, onOptions);
   return onDelete ? swipeable(row, { label: deleteLabel || 'Delete', act: onDelete }) : row;
@@ -1751,6 +1752,56 @@ const COUNT_GUARD_MS = 450;
 let counting = null;        // the set being counted up from 0
 let countGuard = 0;         // a double tap must not log a set and zero it
 let advanceTimer = null;
+
+/** The reps a row's − and + count from. */
+const repsNow = (s, planned) => (s.skipped ? 0 : Number(s.reps ?? planned) || 0);
+
+/**
+ * − and + on a set. Before it is logged they set the reps the tick will log;
+ * after that they correct it, and 0 means skipped.
+ */
+function stepReps(id, s, planned, by, label) {
+  const from = repsNow(s, planned);
+  const to = from + by;
+  if (!handled(s)) {
+    s.reps = Math.max(1, to);
+    say(`${label}: ${s.reps} reps`);
+    save();
+    render();
+    return;
+  }
+  if (to < 0) return;
+  document.querySelector('.toast.undo')?.remove();
+  Object.assign(s, { done: to > 0, reps: to > 0 ? to : null });
+  if (to > 0) { delete s.skipped; if (!s.at) s.at = Date.now(); } else s.skipped = true;
+  counting = id;
+  say(to > 0 ? `${label}: ${to} reps` : `${label}: 0 reps, skipped`);
+  countChanged();
+}
+
+/**
+ * The equipment for one exercise, once above its sets, loaded for the set
+ * that is next. Tap it for the breakdown. Nothing for bodyweight.
+ */
+function loadStrip(name, implement, weight) {
+  const pic = weight != null ? G.small(implement, weight, state.profile, name) : '';
+  if (!pic) return null;
+  const b = btn('load-strip', null, () => openLoadSheet(weight, implement, name));
+  const note = loadingNote(weight, implement, false, name);
+  b.innerHTML = `${pic}<span class="grow"><b>${esc(fmtWeight(weight))}</b><span>${esc(note)}</span></span><span class="chev">${ICONS.chevron || ''}</span>`;
+  b.setAttribute('aria-label', `${name}: ${E.IMPLEMENT_LABELS[implement]}, ${fmtWeight(weight)}, ${note}. Show how to load it`);
+  return b;
+}
+function liftLoadStrip(liftId, plan, entry, warmWeight) {
+  const i = plan.sets.findIndex((_, n) => !handled(entry.sets[n]));
+  const weight = warmWeight ?? (i < 0 ? plan.weight : entry.sets[i]?.weight ?? plan.sets[i].weight);
+  return loadStrip(plan.liftName, implementOf(liftId), weight);
+}
+function freeLoadStrip(holder) {
+  const s = holder.sets.find((x) => !handled(x)) || holder.sets[holder.sets.length - 1];
+  const w = Number(s?.weight ?? s?.prevWeight);
+  return holder.name && w > 0 ? loadStrip(holder.name, freeImplement(holder.name), w) : null;
+}
 
 /** Tap on a set that is already logged: 0 first, then one more rep each time. */
 function countReps(id, logged, label) {
@@ -1803,11 +1854,8 @@ function liftSetRow(o, claim) {
   const repsText = logged.reps != null ? String(logged.reps) : target;
   const st = logged.done ? 'done' : logged.skipped ? 'skipped' : (claim() ? 'next' : null);
 
-  const implement = implementOf(liftId);
-  const gear = G.gearOf(plan.liftName, implement);
   const prev = previousSet(liftId, week, index);
   const subParts = [];
-  if (weight != null) subParts.push(loadingNote(weight, implement, false, gear).replace('pin at plate', 'pin'));
   if (prev) subParts.push(`last ${prev.reps} × ${fmtNum(prev.weight)}`);
 
   const id = `${week}-${o.dayIndex}:${liftId}:${index}`;
@@ -1815,15 +1863,13 @@ function liftSetRow(o, claim) {
   return setRow({
     id,
     label: `${label}${logged.skipped ? ' · skipped' : ''}`,
-    reps: { circle: logged.done ? String(logged.reps ?? '✓') : target, text: repsText },
+    reps: { circle: logged.done ? String(logged.reps ?? '✓') : repsText, text: repsText },
     weight: weight == null ? 'BW' : fmtNum(weight),
     sub: isRir ? [`@ ${prescribed.targetRir} RIR${logged.rir != null ? ` · you rated ${logged.rir}` : ''}`, ...subParts].join(' · ') : subParts.join(' · '),
     state: st,
     repOut: isRepOut || isRir,
-    loadFor: weight,
-    loadTitle: plan.liftName,
-    loadImplement: implement,
-    gear,
+    stepFrom: repsNow(logged, prescribed.targetReps),
+    onStep: (by) => stepReps(id, logged, prescribed.targetReps, by, label),
     onOptions: () => openLiftSetSheet(o),
     onDelete: () => (canDeleteLiftSet(o) ? deleteLiftSet(o) : clearLiftSet(o)),
     deleteLabel: canDeleteLiftSet(o) ? 'Delete' : 'Clear',
@@ -1842,7 +1888,7 @@ function liftSetRow(o, claim) {
 }
 
 /** One line of how a weight is made up, for a set row's subtitle. */
-function loadingNote(weight, implement, lower = false, gear = '') {
+function loadingNote(weight, implement, lower = false, name = '') {
   const w = Number(weight) || 0;
   if (implement === 'dumbbell') return `${fmtNum(w)} ${state.profile.units} per hand`;
   if (implement === 'machine' || implement === 'cable') {
@@ -1850,7 +1896,7 @@ function loadingNote(weight, implement, lower = false, gear = '') {
     return `pin at plate ${plan.pin}`;
   }
   if (implement === 'bodyweight') return lower ? 'bodyweight' : 'Bodyweight';
-  if (gear === 'tbar') return `${fmtNum(w)} ${state.profile.units} on the end`;
+  if (G.isTbar(name)) return `${fmtNum(w)} ${state.profile.units} on the end`;
   const bar = Number(state.profile.barWeight) || 0;
   if (w <= bar) return lower ? 'empty bar' : 'Empty bar';
   return `${fmtNum((w - bar) / 2)} ${state.profile.units} / side`;
@@ -2140,7 +2186,7 @@ function renderFreePage(root, title, week, it) {
     return;
   }
 
-  root.appendChild(freeSetList(week, it));
+  root.append(...[freeLoadStrip(holder), freeSetList(week, it)].filter(Boolean));
   root.appendChild(addFreeSetButton(holder));
 
   const hist = namedHistory(holder.name, sessionKey(week, activeDay));
@@ -2188,15 +2234,23 @@ function freeTools(tools, week, it) {
     )));
   }
   if (view === 'today' && holder.name) tools.appendChild(btn('chip-btn', 'History', () => openDetails(it.key)));
+  if (holder.name) {
+    const current = freeImplement(holder.name);
+    const gear = btn('chip-btn', null, () => pickerSheet(`${holder.name} · equipment`,
+      E.IMPLEMENTS.map((i) => ({ value: i, label: E.IMPLEMENT_LABELS[i] })), current, (v) => {
+        state.config.equipment = { ...(state.config.equipment || {}), [holder.name]: v };
+        save();
+        render();
+      }, 'Decides the drawing and the loading help. Remembered for this exercise.'));
+    gear.innerHTML = chevron(E.IMPLEMENT_LABELS[current]);
+    tools.appendChild(gear);
+  }
 }
 
 function freeSetList(week, it) {
   const holder = it.holder;
   const label = holder.name || 'Accessory';
   const list = el('section', `sets-list c-${it.color}`);
-  // Accessories get the same loading drawing as program lifts, from the
-  // implement their name reads as; a bodyweight set (0) draws nothing.
-  const implement = holder.name ? freeImplement(holder.name) : null;
   let nextClaimed = false;
   holder.sets.forEach((s, i) => {
     const w = s.weight ?? s.prevWeight;
@@ -2206,7 +2260,6 @@ function freeSetList(week, it) {
     const id = `${week}-${activeDay}:${it.key}:${i}`;
     list.appendChild(setRow({
       id,
-      gear: implement ? G.gearOf(holder.name, implement) : null,
       onDelete: holder.sets.length > 1 ? () => deleteFreeSet(holder, i) : () => clearFreeSet(holder, i),
       deleteLabel: holder.sets.length > 1 ? 'Delete' : 'Clear',
       label: `Set ${i + 1}${s.skipped ? ' · skipped' : ''}`,
@@ -2216,9 +2269,8 @@ function freeSetList(week, it) {
         ? `last ${s.prevReps ?? '—'} × ${s.prevWeight != null ? loadText(s.prevWeight) : '—'}`
         : (holder.target ? `Aim for ${holder.target} reps` : 'No previous numbers'),
       state: st,
-      loadFor: implement && Number(w) > 0 ? Number(w) : null,
-      loadImplement: implement,
-      loadTitle: label,
+      stepFrom: repsNow(s, s.prevReps),
+      onStep: (by) => stepReps(id, s, s.prevReps, by, `Set ${i + 1}`),
       onOptions: open,
       onTap: () => {
         if (handled(s)) { countReps(id, s, `Set ${i + 1}`); return; }
@@ -2358,7 +2410,7 @@ function carryForward(week, dayIndex, slot, name, fallbackSets) {
         return source.sets.map((s) => ({
           weight: null, reps: null, done: false,
           prevWeight: s.weight ?? s.prevWeight ?? null,
-          prevReps: s.reps ?? s.prevReps ?? null
+          prevReps: (s.done ? s.reps : null) ?? s.prevReps ?? null
         }));
       }
     }
@@ -4487,7 +4539,7 @@ function implementButton(liftId) {
     }, 'Sets the smallest jump this lift is rounded to, and the loading graphic on each set. '
       + 'Change the steps themselves under Bar and plates.');
   });
-  const drawing = G.glyph(G.gearOf(state.config.lifts[liftId]?.name, current));
+  const drawing = G.glyph(current);
   if (drawing) {
     b.insertAdjacentHTML('afterbegin', drawing.replace('class="glyph"', 'class="impl-glyph" aria-hidden="true"'));
   }
@@ -5963,7 +6015,7 @@ function openRestoreSheet() {
 function openLoadSheet(weight, implement, liftName) {
   if (implement === 'dumbbell') return openDumbbellSheet(weight, liftName);
   if (implement === 'machine' || implement === 'cable') return openStackSheet(weight, liftName);
-  return openPlateSheet(weight, liftName, G.gearOf(liftName, implement));
+  return openPlateSheet(weight, liftName);
 }
 
 /* Dumbbells: the number is per hand, so the only thing to check is that the
@@ -5974,9 +6026,9 @@ function openDumbbellSheet(weight, liftName) {
     const plan = E.dumbbellPlan(weight, step);
     panel.appendChild(el('div', 'sheet-lead', `${fmtWeight(weight)} in each hand.`));
     const box = el('div', 'db-sheet');
-    const pic = el('div', 'barbell');
-    pic.innerHTML = G.rowPicture('dumbbell', weight, state.profile);
-    box.appendChild(pic);
+    const pic = el('div', 'load-pic');
+    pic.innerHTML = G.large('dumbbell', weight, state.profile);
+    panel.appendChild(pic);
     const num = el('div', 'db-num');
     num.innerHTML = `<b>${fmtNum(weight)}</b><span>${esc(state.profile.units)} per hand</span>`;
     box.appendChild(num);
@@ -6022,26 +6074,38 @@ function openStackSheet(weight, liftName) {
   });
 }
 
-function openPlateSheet(weight, liftName, gear) {
+/** What to put on the bar: the picture, the plates to fetch, and the sum. */
+function openPlateSheet(weight, liftName) {
   openSheet(`Plates · ${liftName}`, (panel) => {
-    const result = G.platesOn(gear, weight, state.profile);
-    panel.appendChild(el('div', 'sheet-lead', gear === 'tbar'
-      ? `${fmtWeight(weight)} on the loaded end, bar not counted:`
-      : `${fmtWeight(weight)} total on a ${fmtWeight(state.profile.barWeight)} bar. Per side:`));
-    const box = el('div', 'plates');
-    if (!result.plates.length) box.appendChild(el('div', 'card-note', 'Bar only.'));
-    for (const p of result.plates) {
-      const plate = el('span', 'plate', fmtNum(p));
-      plate.style.setProperty('--h', `${Math.max(34, Math.min(96, 30 + p * 2.6))}px`);
-      plate.style.background = G.plate(p, state.profile)[0];
-      plate.style.color = G.plateInk(p, state.profile);
-      box.appendChild(plate);
+    const tbar = G.isTbar(liftName);
+    const bar = Number(state.profile.barWeight) || 0;
+    const { plates, ok, leftover } = G.platesOn(liftName, weight, state.profile);
+    const unit = state.profile.units;
+    const pic = el('div', 'load-pic');
+    pic.innerHTML = G.large('barbell', weight, state.profile, liftName);
+    panel.appendChild(pic);
+    if (!plates.length) {
+      panel.appendChild(el('div', 'sheet-lead', `Just the bar: ${fmtWeight(bar)}.`));
+    } else {
+      panel.appendChild(el('div', 'eyebrow', tbar ? 'On the loaded end' : 'On each side, biggest first'));
+      const list = el('div', 'plate-list');
+      for (const p of [...new Set(plates)]) {
+        const row = el('div', 'plate-row');
+        const [fill] = G.plate(p, state.profile);
+        row.innerHTML = `<i style="background:${fill}"></i><b>${plates.filter((x) => x === p).length} × ${fmtWeight(p)}</b>`;
+        list.appendChild(row);
+      }
+      panel.appendChild(list);
+      const side = plates.reduce((a, p) => a + p, 0);
+      panel.appendChild(el('div', 'card-note', tbar
+        ? `${fmtNum(side)} ${unit} of plates. The bar is not counted.`
+        : `${fmtNum(bar)} ${unit} bar + 2 × ${fmtNum(side)} ${unit} = ${fmtWeight(bar + side * 2)}.`));
     }
-    panel.appendChild(box);
-    if (!result.ok) {
+    if (!ok) {
       const warn = el('div', 'notice warn');
-      warn.textContent = `${result.leftover} ${state.profile.units} per side cannot be made with your plates. `
-        + 'Round to the nearest loadable weight.';
+      warn.textContent = weight < bar && !tbar
+        ? `${fmtWeight(weight)} is lighter than your ${fmtWeight(bar)} bar.`
+        : `Your plates can't make ${fmtWeight(weight)}. This is the closest below it.`;
       panel.appendChild(warn);
     }
   });

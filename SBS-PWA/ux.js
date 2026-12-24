@@ -230,26 +230,26 @@
     card.querySelector('.next-top').remove();
     title.remove();
 
+    // The first lift you load something for. Bodyweight has nothing to show.
     for (const id of day.lifts) {
-      const weight = liftPlan(id, next.week).weight;
-      const gear = G.gearOf(liftPlan(id, next.week).liftName, implementOf(id));
-      const pic = G.scene(gear, weight, state.profile, liftPlan(id, next.week).liftName);
+      const { weight, liftName } = liftPlan(id, next.week);
+      const implement = implementOf(id);
+      const pic = G.large(implement, weight, state.profile, liftName);
       if (!pic) continue;
-      const box = el('div', 'ux-load');
-      box.setAttribute('role', 'img');
-      const line = loadLine(implementOf(id), weight, gear);
-      box.setAttribute('aria-label', `Load first: ${liftPlan(id, next.week).liftName}, ${weight == null ? 'bodyweight' : fmtWeight(weight)}, ${line}`);
-      box.innerHTML = `${pic}<span class="ux-load-text">${line === 'Bodyweight' ? 'Start with' : 'Load first'} <b>${esc(line === 'Bodyweight' ? liftPlan(id, next.week).liftName : line)}</b></span>`;
+      const line = loadLine(implement, weight, liftName);
+      const box = btn('ux-load', null, () => openLoadSheet(weight, implement, liftName));
+      box.setAttribute('aria-label', `Load first: ${liftName}, ${fmtWeight(weight)}, ${line}. Show how`);
+      box.innerHTML = `${pic}<span class="ux-load-text"><span class="grow"><b>${esc(liftName)}</b><span>${esc(line)}</span></span><b class="ux-load-kg">${esc(fmtWeight(weight))}</b></span>`;
       card.prepend(box);
       break;
     }
   }
 
-  function loadLine(implement, weight, gear) {
+  function loadLine(implement, weight, name) {
     if (implement !== 'barbell') return loadingNote(weight, implement);
-    const { plates } = G.platesOn(gear, weight, state.profile);
+    const { plates } = G.platesOn(name, weight, state.profile);
     const kinds = [...new Set(plates)].map((p) => [plates.filter((x) => x === p).length, p]);
-    return plates.length ? `${kinds.map(([n, p]) => (n > 1 ? `${n} × ${p}` : p)).join(' + ')} ${gear === 'tbar' ? 'on the end' : 'per side'}` : 'empty bar';
+    return plates.length ? `${kinds.map(([n, p]) => (n > 1 ? `${n} × ${p}` : p)).join(' + ')} ${G.isTbar(name) ? 'on the end' : 'per side'}` : 'empty bar';
   }
 
   /* ---------- Workout: the next set, pinned ------------------------------- */

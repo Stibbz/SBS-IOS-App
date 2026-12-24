@@ -68,10 +68,32 @@ html:root .val.static { height: auto; background: none; font-size: 0.95rem; text
 
 /* ---------- hero: what to load first ------------------------------------- */
 
-.ux-load { margin: -16px -16px 0; border-radius: var(--r-xl) var(--r-xl) 0 0; overflow: hidden; }
-.ux-load svg { width: 100%; height: 124px; font-family: var(--font); }
-.ux-load-text { display: block; padding: 12px 16px 0; font-size: 0.95rem; color: var(--ink-dim); }
-.ux-load-text b { color: var(--ink); font-weight: 700; }
+.ux-load { display: block; width: calc(100% + 32px); margin: -16px -16px 0; border-radius: var(--r-xl) var(--r-xl) 0 0; overflow: hidden; text-align: left; }
+.ux-load svg, .load-pic svg { display: block; width: 100%; height: 148px; padding: 8px 0; overflow: visible; font-family: var(--font); background: linear-gradient(#2a3431, #1c2321); }
+.load-pic { overflow: hidden; border-radius: var(--r-lg); margin-bottom: 16px; }
+.ux-load-text { display: flex; align-items: center; gap: 12px; padding: 12px 16px 0; }
+.ux-load-text .grow { flex: 1; min-width: 0; }
+.ux-load-text b { font-weight: 700; }
+.ux-load-text .grow > * { display: block; }
+.ux-load-text .grow span { font-size: 0.9rem; color: var(--ink-dim); }
+.ux-load-text .ux-load-kg { font-size: 1.5rem; letter-spacing: -0.02em; }
+.load-strip { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; margin-top: 12px; padding: 6px 12px 6px 6px; border-radius: var(--r-lg); background: var(--raised); text-align: left; overflow: hidden; }
+.load-strip svg:first-child { flex: 0 0 auto; }
+.load-strip .grow { flex: 1; min-width: 0; }
+.load-strip .grow > * { display: block; }
+.load-strip .chev svg { width: 14px; height: 14px; transform: rotate(-90deg); }
+.load-strip b { font-size: 1.2rem; font-weight: 700; }
+.load-strip .grow span { font-size: 0.86rem; color: var(--ink-dim); }
+.rep-step { display: grid; grid-template-columns: 44px 44px; justify-items: center; column-gap: 4px; }
+.rep-step button { display: grid; place-items: center; padding: 0; width: 44px; height: 44px; border-radius: 50%; background: var(--raised); color: var(--ink); font-size: 1.5rem; line-height: 1; }
+.rep-step button:disabled { opacity: 0.35; }
+.rep-step small { grid-column: 1 / -1; font-size: 0.8rem; color: var(--ink-dim); }
+.set { gap: 10px; }
+.set-main b { font-size: 1.7rem; }
+@media (max-width: 379px) { .set-main b { font-size: 1.45rem; } .rep-step { column-gap: 0; } .set-main small { display: none; } }
+.plate-list { display: flex; flex-direction: column; margin: 4px 0 12px; }
+.plate-row { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); font-size: 1.1rem; }
+.plate-row i { width: 10px; height: 28px; border-radius: 3px; }
 html:root .nav-go { background: var(--raised-2); color: var(--ink); }
 
 /* ---------- dock: the next set, pinned ----------------------------------- */
@@ -173,7 +195,6 @@ html:root .chart text { font-size: 12px; fill: var(--ink-dim); }
 /* Sets still to come, and finished cards, were dimmed below readable contrast */
 html:root :is(.set:not(.is-done):not(.is-next), .ex-card.is-done:not(.open) .ex-card-head) { opacity: 1; }
 html:root .set:not(.is-done):not(.is-next) .set-main b { color: var(--ink-dim); }
-html:root .set:not(.is-done):not(.is-next) .barbell { opacity: 0.55; }
 html:root :is(button, input, textarea, a):focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 html:root .text-input:focus-visible { outline: 0; border-color: var(--ink); }
 html:root :is(.list-row, .ex-card-head, .pick, .warmup-head):focus-visible { outline-offset: -3px; border-radius: var(--r-md); }
@@ -240,7 +261,6 @@ html:root .sheet-head { touch-action: none; }
   html:root .ux-col > :first-child { margin-top: 0; }
   html:root .ux-col > .section-title { margin-bottom: 0; }
   html:root .ux-col.sticky { position: sticky; top: 80px; }
-  html:root .ux-load svg { height: 160px; }
   html:root .ux-masonry { display: block; columns: 2; column-gap: 24px; }
   html:root .ux-masonry > .card { break-inside: avoid; margin-bottom: 24px; }
   html:root .ex-stack { margin: 0; }

@@ -462,8 +462,6 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .set.is-next .set-main b { color: var(--c); }
 .set.is-done .set-main b { color: var(--ink); }
 .set-sub { font-size: 0.84rem; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.barbell { padding-left: 12px; border-left: 1px solid var(--line); opacity: 0.55; }
-.set.is-next .barbell, .set.is-done .barbell { opacity: 1; }
 
 .add-pill {
   align-self: flex-start;
@@ -1085,10 +1083,6 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .next-extra { font-size: 0.84rem; color: var(--ink-faint); margin: -2px 0 0 48px; }
 .sync-pill.update { background: var(--white); color: var(--on-white); }
 .sync-pill.update i { background: var(--blue); }
-.barbell-btn { flex: 0 0 auto; display: grid; align-items: center; min-height: 44px; }
-.barbell-btn:active .barbell { opacity: 1; }
-/* The dumbbell and stack graphics sit in the same slot as the loaded bar. */
-.barbell.stack svg, .barbell.dumbbell svg { display: block; }
 .rep-shift { display: flex; justify-content: space-between; margin-top: 8px; }
 .rep-shift .chip-btn { min-height: 34px; font-size: 0.82rem; background: transparent; color: var(--ink-dim); }
 .review-next { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin: 10px 0 16px; }
@@ -1116,7 +1110,6 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 /* Logged sets step back; sets still to come wait quietly. */
 .set.is-done .set-circle { background: var(--raised); border-color: var(--raised); color: var(--c); }
 .set.is-done .set-main b { color: var(--ink-dim); }
-.set.is-done .barbell { opacity: 0.45; }
 .set:not(.is-done):not(.is-next) { opacity: 0.6; }
 .set.is-warmup .set-main b { font-size: 1.5rem; }
 .set.is-warmup .set-label { color: var(--ink-faint); }

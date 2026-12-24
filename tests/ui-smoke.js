@@ -336,11 +336,11 @@ const ok = (cond, label) => {
       dbOffRack: loadingDetail(19, 'dumbbell'),
       stackDetail: loadingDetail(45, 'machine'),
       stackBetween: loadingDetail(47, 'machine'),
-      dbDrawn: G.rowPicture('dumbbell', 18, state.profile),
-      stackDrawn: G.rowPicture('machine', 45, state.profile),
-      barDrawn: G.rowPicture('barbell', 100, state.profile),
-      undrawn: [...new Set([...Object.values(E.ALTERNATIVES).flat(), ...E.UPPER_BACK_OPTIONS, ...Object.values(SUGGEST).flat()])]
-        .filter((n) => { const g = G.gearOf(n, E.implementFromName(n)); return !(G.glyph(g) && G.rowPicture(g, 40, state.profile) && G.scene(g, 40, state.profile)); }),
+      dbDrawn: G.small('dumbbell', 18, state.profile),
+      stackDrawn: G.small('machine', 45, state.profile),
+      barDrawn: G.small('barbell', 100, state.profile),
+wrong: [...new Set([...Object.values(E.ALTERNATIVES).flat(), ...E.UPPER_BACK_OPTIONS, ...Object.values(SUGGEST).flat()])]
+        .filter((n) => { const i = E.implementFromName(n); return !!G.small(i, 40, state.profile, n) !== (i !== 'bodyweight') || !G.glyph(i); }),
       cableGraphic: E.IMPLEMENT_GRAPHIC[implementOf('back1')],
       guessed: E.implementFromName('Seated cable row')
     };
@@ -356,11 +356,9 @@ const ok = (cond, label) => {
   ok(load.stackDetail === 'Pin at plate 9', 'The stack editor names the plate');
   ok(load.stackBetween.includes('between plates'), 'A weight between plates is called out');
   ok(load.dbDrawn.includes('>18<'), 'A dumbbell lift draws the dumbbell with its weight');
-  ok(load.stackDrawn.includes('#d05a50'), 'A machine lift draws the stack with its pin');
+  ok(load.stackDrawn.includes('#c9524a'), 'A machine lift draws the stack with its pin');
   ok(load.barDrawn.includes('#b9473f'), 'A barbell lift draws the bar and its plates');
-  ok(!load.undrawn.length, `Every listed exercise has a drawing ${load.undrawn}`);
-  ok(await page.evaluate(() => [['Bench Press', 'bench'], ['Incline Press', 'bench'], ['Squat', 'rack'], ['OHP', 'rack'], ['Deadlift', 'floor'],
-    ['Barbell rows', 'floor'], ['Block Pulls', 'blocks'], ['Rack Pull', 'rack']].every(([n, at]) => G.barRests('barbell', n) === at)), 'Each barbell is drawn where that lift starts');
+  ok(!load.wrong.length, `Every listed exercise shows its equipment, bodyweight shows none ${load.wrong}`);
   ok(load.cableGraphic === 'stack', 'Cables draw a stack too');
   ok(load.guessed === 'cable', 'A cable exercise is guessed from its name');
   // Avatars draw the implement; the program page shows one per lift.

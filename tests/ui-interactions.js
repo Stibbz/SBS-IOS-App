@@ -97,6 +97,11 @@ const ok = (cond, label) => {
 
     async sets() {
       const p = await open(phone);
+      await p.click('.ux-load');
+      await settle(p);
+      ok(/1 × 15 kg.*1 × 2\.5 kg.*20 kg bar \+ 2 × 17\.5 kg = 55 kg/s.test(await p.textContent('.sheet')), 'Tapping the barbell on Home breaks the weight into plates');
+      await p.keyboard.press('Escape');
+      await settle(p);
       await tap(p, '.next-card .cta');
       await settle(p);
       await tap(p, '.link-btn:text("Skip warm-up")');
@@ -119,6 +124,20 @@ const ok = (cond, label) => {
       await p.click('.ex-card.open .set >> nth=1 >> .set-circle');
       await p.click('.toast.undo button');
       ok(await set(1) === '7', 'Undo brings the reps back');
+
+      // − and +: correct a logged set, or set what the tick will log
+      const step = (i, b) => p.click(`.ex-card.open .set >> nth=${i} >> .rep-${b}`);
+      await step(0, 'more');
+      await step(0, 'less');
+      ok(await set(0) === '4' && await p.evaluate(() => rest.startedAt) === clockBefore, '+ and − correct a logged set and leave the timer alone');
+      await step(2, 'more');
+      ok(await set(2) === '-' && await p.textContent('.ex-card.open .set >> nth=2 >> .set-circle') === '8', '+ on a set still to do changes its reps without logging it');
+      await step(2, 'less');
+      const max = () => p.evaluate(() => trainingMax('bench', currentWeek() + 1));
+      const before = await max();
+      await step(3, 'more');
+      ok(await set(3) === '-' && await max() === before, 'Presetting the last set does not move the max');
+      await p.evaluate(() => { delete ensureLiftEntry(currentWeek(), activeDay, 'bench').sets[3].reps; render(); });
 
       await press(p, '.ex-card.open .set >> nth=1 >> .set-circle', 600);
       ok(await p.locator('.sheet.open').count() === 1 && await set(1) === '7', 'A long press opens the options and changes nothing');
@@ -150,8 +169,18 @@ const ok = (cond, label) => {
       // Leg Press reads as a stack, not a bar
       await p.evaluate(() => openItem('lift:squatAux1'));
       await settle(p);
-      const press1 = await p.textContent('.ex-card.open .sets-list');
-      ok(/pin \d+/.test(press1) && !/side/.test(press1), 'Leg Press shows its pin, nothing per side');
+      const press1 = await p.textContent('.ex-card.open .ex-card-body');
+      ok(/pin at plate \d+/.test(press1) && !/side/.test(press1), 'Leg Press shows its pin, nothing per side');
+
+      // Pull-ups: nothing to load, so no drawing; the equipment can be changed
+      await p.evaluate(() => openItem('ub'));
+      await settle(p);
+      ok(await p.locator('.ex-card.open .load-strip').count() === 0, 'A bodyweight exercise shows no equipment');
+      await p.locator('.ex-card.open .chip-btn:has-text("Bodyweight")').evaluate((n) => n.click());
+      await settle(p);
+      await p.click('.sheet .pick:has-text("Machine")');
+      await settle(p);
+      ok(await p.evaluate(() => freeImplement('Pull-ups')) === 'machine', 'Its equipment can be corrected by hand');
 
       // Accessories: finishing by tap waits a moment, then moves on
       const acc = () => p.evaluate(() => ensureSession(currentWeek(), activeDay).accessories.length);
