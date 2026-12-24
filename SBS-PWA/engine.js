@@ -830,19 +830,24 @@ function incrementFor(implement, increments, fallback) {
    every lift carries its own implement once set, and the user can change it.
    First match wins, so the more specific lists come first. */
 const IMPLEMENT_HINTS = [
-  // A Smith machine is a bar on rails loaded with plates, not a pin stack.
+  // 1. The name says it. A Smith machine is a bar on rails loaded with plates,
+  //    not a pin stack; an assisted pull-up or dip is done on a machine.
   ['barbell', ['smith']],
-  ['bodyweight', ['pull-up', 'pullup', 'chin-up', 'chinup', 'dip', 'push-up', 'pushup',
-    'glute-ham', 'back raise', 'hanging leg raise', 'sit-up', 'plank']],
-  ['dumbbell', ['dumbbell', 'db ', 'hammer curl', 'lateral raise', 'side delt raise']],
-  // "Extension" alone is a leg machine; these are done on a cable.
-  ['cable', ['overhead ext', 'triceps ext', 'tricep ext', 'cable']],
-  ['machine', ['machine', 'leg press', 'hack squat', 'smith', 'extension', 'leg curl',
-    'hamstrings curl', 'hamstring curl', 'seated calf', 'calf raise', 'pec deck']],
-  ['cable', ['cable', 'pushdown', 'pull-down', 'pulldown', 'face pull', 'crossover', 'rope ']],
-  ['dumbbell', ['flye', 'fly']],
-  ['barbell', ['barbell', 'bench press', 'squat', 'deadlift', 'press', 'row', 'shrug',
-    'curl', 'skullcrusher', 'hip thrust', 'glute bridge', 'good morning', 'pull', 'raise']]
+  ['dumbbell', ['dumbbell', ' db ', 'kettlebell', ' kb ', 'goblet']],
+  ['cable', ['cable', ' rope ']],
+  ['machine', ['machine', 'assisted']],
+  ['barbell', ['barbell', ' bb ', ' ez', 'trap bar', 'landmine', 't-bar']],
+  // 2. Your own body.
+  ['bodyweight', ['bodyweight', 'pull-up', 'pullup', 'pull up', 'chin-up', 'chinup', 'chin up', ' dip', 'push-up', 'pushup', 'push up',
+    'glute-ham', 'glute ham', 'ghr', 'nordic', 'back raise', 'back extension', 'hyperextension', 'inverted row', 'leg raise', 'knee raise',
+    'sit-up', 'situp', 'sit up', 'crunch', 'plank', 'dead bug', 'ab wheel', 'rollout', 'burpee', 'pull-apart', 'pull apart']],
+  // 3. Names that nearly always mean one thing.
+  ['cable', ['overhead ext', 'triceps ext', 'tricep ext', 'pushdown', 'push-down', 'push down', 'pressdown', 'pull-down', 'pulldown', 'pull down',
+    'pull-through', 'face pull', 'crossover', 'seated row', 'low row']],
+  ['machine', ['leg press', 'hack squat', 'pec deck', 'extension', 'leg curl', 'hamstring', 'calf', 'calves', 'abduct', 'adduct', 'reverse hyper']],
+  ['dumbbell', ['hammer curl', 'incline curl', 'concentration', 'lateral raise', 'side raise', 'front raise', 'delt raise', 'fly', 'arnold', 'step-up', 'step up', 'pullover']],
+  // 4. Everything else is done with a bar.
+  ['barbell', ['bench', 'squat', 'deadlift', 'press', 'row', 'shrug', 'curl', 'skullcrusher', 'hip thrust', 'glute bridge', 'good morning']]
 ];
 
 /**
@@ -853,7 +858,8 @@ const IMPLEMENT_HINTS = [
  */
 function implementFromName(name, bodyweight = false) {
   if (bodyweight) return 'bodyweight';
-  const n = String(name || '').toLowerCase();
+  // Padded, so ' db ' and ' dip' match whole words at either end too.
+  const n = ` ${String(name || '').toLowerCase()} `;
   for (const [implement, words] of IMPLEMENT_HINTS) {
     if (words.some((w) => n.includes(w))) return implement;
   }
@@ -1094,7 +1100,13 @@ function selfTest() {
     ['Barbell rows', 'barbell'], ['T-bar row', 'barbell'], ['Trap bar shrugs', 'barbell'],
     ['Bench Press', 'barbell'], ['Skullcrushers', 'barbell'],
     ['Overhead extensions', 'cable'], ['Leg extensions', 'machine'], ['Rear delt flyes', 'dumbbell'], ['Cable flyes', 'cable'], ['Leg Press', 'machine'],
-    ['Chin-up', 'bodyweight'], ['Glute-ham raise', 'bodyweight'], ['Dips', 'bodyweight']
+    ['Chin-up', 'bodyweight'], ['Glute-ham raise', 'bodyweight'], ['Dips', 'bodyweight'],
+    ['Squat', 'barbell'], ['Deadlift', 'barbell'], ['Romanian Deadlift', 'barbell'], ['OHP', 'barbell'], ['Close Grip Bench', 'barbell'],
+    ['DB Bench', 'dumbbell'], ['DB OHP', 'dumbbell'], ['Bench DB', 'dumbbell'], ['Front raises', 'dumbbell'], ['Goblet squat', 'dumbbell'],
+    ['Hack Squat', 'machine'], ['Machine chest press', 'machine'], ['Assisted pull-ups', 'machine'], ['Hip abduction', 'machine'],
+    ['Pull-downs', 'cable'], ['Cable crunches', 'cable'], ['Face pulls', 'cable'], ['Seated rows', 'cable'],
+    ['Hanging leg raises', 'bodyweight'], ['Leg raises', 'bodyweight'], ['Crunches', 'bodyweight'], ['Back extensions', 'bodyweight'],
+    ['Nordic curls', 'bodyweight'], ['Neutral grip pull-ups', 'bodyweight'], ['Push-ups', 'bodyweight'], ['Inverted rows', 'bodyweight']
   ]) {
     expect(`${name} reads as ${want}`, implementFromName(name) === want ? 1 : 0, 1);
   }
