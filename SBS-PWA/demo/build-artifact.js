@@ -4,12 +4,16 @@
  * design-review artifact: styles, scripts and the font inlined, no network.
  *
  *   node SBS-PWA/demo/build-artifact.js > /tmp/sbs-demo.html
+ *
+ * With --embed the page is the frame of the old/new comparison (compare.html):
+ * no demo button, and the outer page chooses the design and the screen.
  */
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
+const embed = process.argv.includes('--embed');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 const script = (code) => `<script>\n${code.replace(/<\/script/gi, '<\\/script')}\n</script>`;
 
@@ -27,13 +31,15 @@ const css = demoCss + read('styles.css').replace('url("./fonts/dm-sans.woff2")',
 html = html
   .replace(/<link rel="(manifest|apple-touch-icon|icon)"[^>]*>\n/g, '')
   .replace('<link rel="stylesheet" href="./styles.css">', `<style>\n${css}\n</style>`)
+  .replace('<link rel="stylesheet" href="./ux.css">', `<style>\n${read('ux.css')}${embed ? '.demo-switch { display: none !important; }' : ''}\n</style>`)
   .replace('<title>SBS Hypertrophy</title>', '<title>SBS Hypertrophy · demo</title>');
 
-for (const f of ['engine.js', 'hrm.js', 'sync.js', 'app.js']) {
+for (const f of ['engine.js', 'hrm.js', 'sync.js', 'app.js', 'ux.js']) {
   const tag = `<script src="./${f}"></script>`;
   if (!html.includes(tag)) throw new Error(`missing ${tag}`);
   let code = script(read(f));
   if (f === 'app.js') code = script(read('demo/demo-store.js')) + '\n' + code;
+  if (f === 'ux.js' && embed) code += '\n' + script(read('demo/embed.js'));
   html = html.replace(tag, () => code);
 }
 process.stdout.write(html);
