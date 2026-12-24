@@ -4,6 +4,9 @@
  * design-review artifact: styles, scripts and the font inlined, no network.
  *
  *   node SBS-PWA/demo/build-artifact.js > /tmp/sbs-demo.html
+ *
+ * The artifact is preview.html as index.html, with this build beside it as
+ * app.html: it always opens at iPhone size.
  */
 'use strict';
 const fs = require('node:fs');

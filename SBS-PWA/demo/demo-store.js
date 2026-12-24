@@ -159,6 +159,8 @@
     setInterval(sync, 400);
     sync();
   }
+  // preview.html has this switch beside the phone, where it covers nothing.
+  if (window.top !== window) return;
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', demoSwitch);
   else demoSwitch();
 })();

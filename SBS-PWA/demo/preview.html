@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SBS app preview</title>
+<meta name="claude:search" content="Preview of the SBS workout tracker on an iPhone-sized screen, with made-up training data.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<!--
+  Shows the demo build (app.html beside this file) as an iPhone, with desktop
+  one tap away. On a real phone it fills the screen.
+-->
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: #27302d; color: #eff2ef; font: 500 16px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px; overflow: hidden; }
+  .bar { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+  .pick { display: flex; gap: 4px; padding: 4px; border-radius: 26px; background: #1a201f; }
+  .pick button { min-height: 44px; padding: 0 24px; border: 0; border-radius: 22px; background: none; color: #b3bdb8; font: inherit; font-weight: 600; cursor: pointer; }
+  .pick button[aria-pressed="true"] { background: #eff2ef; color: #141918; }
+  .pick button:focus-visible { outline: 3px solid #eff2ef; outline-offset: 2px; }
+  .stage { flex: 1; min-height: 0; width: 100%; position: relative; }
+  .device { position: absolute; left: 50%; top: 0; transform-origin: 0 0; overflow: hidden; background: #141918; }
+  .phone .device { width: 414px; height: 868px; padding: 12px; border-radius: 60px; background: #0b0e0d; box-shadow: 0 0 0 2px #4a5753, 0 24px 60px rgba(0, 0, 0, .45); }
+  .desktop .device { width: 1280px; height: 800px; border-radius: 12px; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; background: #141918; }
+  .phone iframe { border-radius: 48px; }
+  @media (max-width: 600px) {
+    body { padding: 0; }
+    .bar { display: none; }
+    .stage .device { inset: 0; width: 100%; height: 100%; padding: 0; border-radius: 0; box-shadow: none; transform: none !important; }
+    .stage iframe { border-radius: 0; }
+  }
+</style>
+</head>
+<body class="phone">
+<div class="bar">
+  <div class="pick" role="group" aria-label="Screen">
+    <button type="button" data-as="phone" aria-pressed="true">iPhone</button>
+    <button type="button" data-as="desktop" aria-pressed="false">Desktop</button>
+  </div>
+  <div class="pick" role="group" aria-label="Start from">
+    <button type="button" data-from="" aria-pressed="true">Sample log</button>
+    <button type="button" data-from="#onboarding" aria-pressed="false">First setup</button>
+  </div>
+</div>
+<div class="stage"><div class="device"><iframe src="app.html" title="The app with made-up training data" sandbox="allow-scripts"></iframe></div></div>
+<script>
+  const stage = document.querySelector('.stage');
+  const device = document.querySelector('.device');
+  function fit() {
+    const k = Math.min(1, stage.clientWidth / device.offsetWidth, (stage.clientHeight - 4) / device.offsetHeight);
+    device.style.transform = `scale(${k}) translateX(-50%)`;
+  }
+  document.querySelector('.bar').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    for (const x of b.parentNode.children) x.setAttribute('aria-pressed', String(x === b));
+    if (b.dataset.as) { document.body.className = b.dataset.as; fit(); return; }
+    // A fresh frame, because changing only the hash would not start the app again.
+    const old = document.querySelector('iframe');
+    const next = old.cloneNode();
+    next.src = `app.html${b.dataset.from}`;
+    old.replaceWith(next);
+  });
+  window.addEventListener('resize', fit);
+  fit();
+</script>
+</body>
+</html>
