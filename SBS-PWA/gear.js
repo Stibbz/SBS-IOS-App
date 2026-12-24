@@ -170,10 +170,10 @@
 
   /* ---------- Home: 720 x 170, its right edge always shows ----------------- */
 
-  function scene(gear, weight, profile) {
+  function scene(gear, weight, profile, name) {
     const w = Number(weight) || 0;
     let thing = '';
-    if (gear === 'barbell' || gear === 'smith' || gear === 'tbar') thing = barScene(gear, w, profile);
+    if (gear === 'barbell' || gear === 'smith' || gear === 'tbar') thing = barScene(gear, w, profile, barRests(gear, name));
     else if (gear === 'dumbbell') thing = dumbbellScene(w, profile);
     else if (gear === 'machine') thing = oak(148, 22) + stackScene(w, profile);
     else if (STATIONS[gear]) {
@@ -203,19 +203,53 @@
     return s + `<path d="M0 ${y + 0.6}h720" stroke="#f6d7ab" stroke-opacity=".55"/>`;
   }
 
-  function barScene(gear, weight, profile) {
+  /** Where a barbell waits for you: on the floor, on blocks, over a bench, or in a rack. */
+  function barRests(gear, name) {
+    const n = String(name || '').toLowerCase();
+    if (gear === 'tbar') return 'floor';
+    if (gear === 'smith') return 'rack';
+    if (/block/.test(n)) return 'blocks';
+    if (/rack pull/.test(n)) return 'rack';
+    if (/deadlift|\brdl\b|\brows?\b|floor press|hip thrust|glute bridge|curl|skull|shrug|clean|snatch/.test(n)) return 'floor';
+    if (/bench|incline|decline|board press|pin press|spoto|slingshot|close.?grip/.test(n)) return 'bench';
+    return 'rack';
+  }
+
+  const post = (x, top, bottom) => {
+    let s = `<rect x="${x}" y="${top}" width="30" height="${bottom - top}" fill="url(#gPost)"/>`;
+    for (let y = top + 10; y < bottom - 4; y += 21) s += `<circle cx="${x + 15}" cy="${y}" r="4" fill="#121716"/><path d="M${x + 11.4} ${y + 1.5}a4 4 0 0 0 7.2 0" fill="none" stroke="#6b7a75" stroke-width=".8"/>`;
+    return s;
+  };
+
+  function barScene(gear, weight, profile, rests) {
     const list = platesOn(gear, weight, profile).plates.slice(0, 7);
     const cy = 88;
-    let s = oak(148, 22);
-    s += '<ellipse cx="560" cy="150" rx="150" ry="4" fill="#000" opacity=".35"/>';
-    // Rack upright and the hook the bar rests in
-    if (gear !== 'tbar') {
-      s += '<rect x="384" y="0" width="30" height="148" fill="url(#gPost)"/>';
-      for (let y = 10; y < 146; y += 21) s += `<circle cx="399" cy="${y}" r="4" fill="#121716"/><path d="M395.4 ${y + 1.5}a4 4 0 0 0 7.2 0" fill="none" stroke="#6b7a75" stroke-width=".8"/>`;
+    const FLOOR = 148;
+    const biggest = Math.max(13, ...list.map((p) => plate(p, profile)[1]));
+    // What stands behind the bar, and how the bar itself is placed against it.
+    let back = '';
+    let place = '';
+    if (rests === 'rack') {
+      // High in the rack: no floor in the picture.
+      back = post(384, 0, 170);
+      place = 'translate(0 -4)';
+    } else if (rests === 'bench') {
+      back = oak(FLOOR, 22) + '<ellipse cx="330" cy="149" rx="110" ry="4" fill="#000" opacity=".4"/>'
+        + '<rect x="268" y="122" width="12" height="27" fill="url(#gPost)"/><rect x="248" y="143" width="52" height="6" rx="2" fill="url(#gPost)"/>'
+        + '<rect x="218" y="105" width="112" height="18" rx="7" fill="#9a7146"/><rect x="218" y="105" width="112" height="18" rx="7" fill="url(#gRound)" opacity=".75"/>'
+        + post(396, 26, FLOOR) + '<rect x="376" y="143" width="70" height="6" rx="2" fill="url(#gPost)"/>';
+      place = 'translate(112 -11) scale(.74)';
+    } else {
+      const top = rests === 'blocks' ? 128 : FLOOR;
+      back = oak(FLOOR, 22) + `<ellipse cx="500" cy="150" rx="${rests === 'blocks' ? 90 : 62}" ry="4" fill="#000" opacity=".45"/>`;
+      if (rests === 'blocks') back += '<rect x="446" y="128" width="116" height="21" rx="2" fill="url(#gOak)"/><path d="M446 138.5h116" stroke="#3a2610" stroke-opacity=".55"/>';
+      place = `translate(0 ${top - cy - biggest})`;
     }
-    // Shaft, knurling, shoulder, sleeve
-    s += `<rect x="-10" y="${cy - 4}" width="470" height="8" fill="url(#gSteel)"/><rect x="60" y="${cy - 4}" width="290" height="8" fill="url(#gKnurl)"/>`;
-    if (gear !== 'tbar') s += `<path d="M380 ${cy + 4}h38v12h-38z" fill="#1b2220"/><path d="M412 ${cy - 9}h6v25h-6z" fill="#2b3431"/>`;
+    const racked = rests === 'rack' || rests === 'bench';
+    // Shaft, knurling, the hook under it, shoulder, sleeve
+    let s = `<rect x="-10" y="${cy - 4}" width="470" height="8" fill="url(#gSteel)"/><rect x="60" y="${cy - 4}" width="290" height="8" fill="url(#gKnurl)"/>`;
+    if (racked && gear !== 'smith') s += `<path d="M380 ${cy + 4}h38v12h-38z" fill="#1b2220"/><path d="M412 ${cy - 9}h6v25h-6z" fill="#2b3431"/>`;
+    if (gear === 'smith') s += `<rect x="378" y="${cy - 13}" width="42" height="26" rx="4" fill="url(#gSteel)"/>`;
     s += `<rect x="456" y="${cy - 7}" width="230" height="14" rx="1.5" fill="url(#gSteel)"/><rect x="450" y="${cy - 13}" width="11" height="26" rx="2" fill="url(#gSteel)"/>`;
     let x = 463;
     list.forEach((p, i) => {
@@ -229,7 +263,7 @@
       x += t + 1.5;
     });
     if (list.length) s += `<g class="ux-plate" style="--i:${list.length}"><rect x="${x + 1}" y="${cy - 12}" width="13" height="24" rx="3" fill="#2b3431"/><rect x="${x + 1}" y="${cy - 12}" width="13" height="24" rx="3" fill="url(#gRound)"/><path d="M${x + 7} ${cy - 12}l7-11" stroke="#59655f" stroke-width="3.4" stroke-linecap="round"/></g>`;
-    return s;
+    return `${back}<g transform="${place}">${s}</g>`;
   }
 
   function dumbbellScene(weight, profile) {
@@ -268,5 +302,5 @@
     return s;
   }
 
-  window.SBSGear = { gearOf, glyph, rowPicture, scene, plate, plateInk, platesOn, installDefs };
+  window.SBSGear = { gearOf, glyph, rowPicture, scene, barRests, plate, plateInk, platesOn, installDefs };
 }());

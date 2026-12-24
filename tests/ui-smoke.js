@@ -359,6 +359,8 @@ const ok = (cond, label) => {
   ok(load.stackDrawn.includes('#d05a50'), 'A machine lift draws the stack with its pin');
   ok(load.barDrawn.includes('#b9473f'), 'A barbell lift draws the bar and its plates');
   ok(!load.undrawn.length, `Every listed exercise has a drawing ${load.undrawn}`);
+  ok(await page.evaluate(() => [['Bench Press', 'bench'], ['Incline Press', 'bench'], ['Squat', 'rack'], ['OHP', 'rack'], ['Deadlift', 'floor'],
+    ['Barbell rows', 'floor'], ['Block Pulls', 'blocks'], ['Rack Pull', 'rack']].every(([n, at]) => G.barRests('barbell', n) === at)), 'Each barbell is drawn where that lift starts');
   ok(load.cableGraphic === 'stack', 'Cables draw a stack too');
   ok(load.guessed === 'cable', 'A cable exercise is guessed from its name');
   // Avatars draw the implement; the program page shows one per lift.

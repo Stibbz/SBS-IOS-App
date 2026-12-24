@@ -233,7 +233,7 @@
     for (const id of day.lifts) {
       const weight = liftPlan(id, next.week).weight;
       const gear = G.gearOf(liftPlan(id, next.week).liftName, implementOf(id));
-      const pic = G.scene(gear, weight, state.profile);
+      const pic = G.scene(gear, weight, state.profile, liftPlan(id, next.week).liftName);
       if (!pic) continue;
       const box = el('div', 'ux-load');
       box.setAttribute('role', 'img');
