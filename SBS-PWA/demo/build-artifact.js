@@ -19,6 +19,8 @@ const script = (code) => `<script>\n${code.replace(/<\/script/gi, '<\\/script')}
 let html = read('index.html');
 const font = fs.readFileSync(path.join(root, 'fonts/dm-sans.woff2')).toString('base64');
 const demoCss = `
+/* An iPhone has no scrollbar gutter, so the framed one should not either. */
+@media (max-width: 600px) { html { scrollbar-width: none; } }
 .demo-switch { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 60;
   background: var(--yellow); color: #111; border: 0; border-radius: 999px; padding: 9px 16px; font: 600 0.85rem inherit; font-family: inherit;
   box-shadow: 0 6px 20px rgba(0,0,0,0.5); }
