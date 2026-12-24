@@ -301,7 +301,8 @@ const ok = (cond, label) => {
     return r.hypHard === 95 && r.hypTime === 100 && r.rirHard === 98 && r.rirTime === 100 && r.novHard === '3x8@40';
   }), 'Skip: too hard -5% (rep out) / -2% (RIR, 1 set short) / Novice repeats; out of time holds');
   // The options of the set due now offer Skip; skipping a lift's set asks why
-  await page.evaluate(() => { const n = nextWorkout(); goToDay(n.week, n.dayIndex); });
+  // (the checks above swapped whole logs in and out, which is not a correction to ask about)
+  await page.evaluate(() => { pastEdits.clear(); const n = nextWorkout(); goToDay(n.week, n.dayIndex); });
   await page.evaluate(() => { const it = nextItem(dayItems(currentWeek(), activeDay)); if (it) openItem(it.key); });
   if (await page.locator('text=Skip warm-up').count()) await page.locator('text=Skip warm-up').first().click();
   const skipDue = async () => { await page.locator('.set.is-next .set-body').press('Enter'); await page.click('.sheet .btn:text("Skip set")'); };

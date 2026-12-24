@@ -81,8 +81,17 @@
       history.pushState({ ux: stack.length }, '');
       return;
     }
-    // The browser has already moved, so take the entries off without a second go().
     const target = stack[at - 1];
+    const here = snapshot();
+    restoreSnapshot(target.snap);
+    const list = pastLeaving();
+    restoreSnapshot(here);
+    if (list.length) {
+      history.pushState({ ux: stack.length }, '');
+      openPastSheet(list, () => goBack(at));
+      return;
+    }
+    // The browser has already moved, so take the entries off without a second go().
     const y = target.y;
     stack.length = at;
     restoreSnapshot(target.snap);
@@ -132,6 +141,20 @@
   let lastView = null;
 
   render = function renderDressed() {
+    // Leaving a past workout with changes: stay on it and ask first.
+    try {
+      const from = stack[stack.length - 1];
+      const list = from && from.sig !== signature() ? pastLeaving() : [];
+      if (list.length) {
+        const target = snapshot();
+        const y = window.scrollY;
+        restoreSnapshot(from.snap);
+        tabTap = false;
+        openPastSheet(list, () => { restoreSnapshot(target); render(); window.scrollTo(0, 0); });
+        queueMicrotask(() => window.scrollTo(0, y));
+        return;
+      }
+    } catch (err) { console.error('Presentation: could not check for changes.', err); }
     let before = null;
     let resumeAt = null;
     try {
@@ -164,7 +187,7 @@
   function dress(before, resumeAt) {
     const app = $('#app');
     ROOT.dataset.view = isConfigured() && state.cycle.startedOn ? view : 'setup';
-    if (ROOT.dataset.view === 'setup') { hideDock(); return; }
+    if (ROOT.dataset.view === 'setup') { hideDock(); drawLive(); return; }
     let y = track(before ? before.y : 0);
     if (resumeAt != null) y = resumeAt;
 
@@ -177,6 +200,8 @@
     dressNav();
     if (WIDE.matches) columns(app);
     drawDock();
+    drawLive();
+    ROOT.toggleAttribute('data-past', ['today', 'exercise'].includes(view) && isPast(currentWeek(), activeDay));
 
     const changed = before && before.view !== null && before.view !== signature();
     lastView = signature();
@@ -268,7 +293,7 @@
     const week = currentWeek();
     const session = ensureSession(week, activeDay);
     const items = dayItems(week, activeDay);
-    if (session.finishedAt || !items.some((it) => it.total)) { hideDock(); return; }
+    if (session.finishedAt || isPast(week, activeDay) || !items.some((it) => it.total)) { hideDock(); return; }
     if (!dock) {
       dock = el('section', 'ux-dock');
       dock.id = 'ux-dock';
@@ -308,6 +333,39 @@
     go.setAttribute('aria-label', act.aria || act.label);
     go.classList.remove('is-ok');
   }
+
+  /* ---------- A workout is under way, and you are somewhere else ---------- */
+
+  let liveBar = null;
+  function drawLive() {
+    const a = ROOT.dataset.view === 'setup' ? null : activeWorkout();
+    const inIt = a && ['today', 'exercise'].includes(view) && a.week === currentWeek() && a.dayIndex === activeDay;
+    const show = !!a && !inIt;
+    document.body.classList.toggle('ux-live', show);
+    if (!show) { if (liveBar) liveBar.hidden = true; return; }
+    if (!liveBar) {
+      liveBar = btn('ux-live-bar', null, () => {
+        primeAudio();
+        const w = activeWorkout();
+        if (w) goToDay(w.week, w.dayIndex);
+      });
+      liveBar.innerHTML = '<i></i><span class="grow"><b></b><span></span></span><span class="ux-live-go">Resume</span>';
+      document.body.appendChild(liveBar);
+    }
+    liveBar.hidden = false;
+    liveBar.classList.toggle('is-old', !a.recent);
+    const items = dayItems(a.week, a.dayIndex);
+    const total = items.reduce((n, it) => n + it.total, 0);
+    const done = items.reduce((n, it) => n + it.done, 0);
+    const title = a.recent ? 'Workout active' : 'Unfinished workout';
+    const mins = Math.floor((Date.now() - (state.sessions[sessionKey(a.week, a.dayIndex)].startedAt || a.at)) / 60000);
+    const line = [days()[a.dayIndex].name, `${done} of ${total} sets`,
+      a.recent ? (mins < 600 ? `${mins} min` : '') : a.at ? fmtDate(new Date(a.at), { weekday: 'short', day: 'numeric', month: 'short' }) : ''].filter(Boolean).join(', ');
+    liveBar.querySelector('b').textContent = title;
+    liveBar.querySelector('.grow > span').textContent = line;
+    liveBar.setAttribute('aria-label', `${title}: ${line}. Resume`);
+  }
+  setInterval(() => { if (liveBar && !liveBar.hidden && !document.hidden) drawLive(); }, 30000);
 
   function dockAction(week, items) {
     const row = $('#app .set.is-next');
@@ -649,7 +707,7 @@
   /* ---------- Sheets ------------------------------------------------------ */
 
   function setBackgroundInert(v) {
-    for (const s of ['#app', '#nav', '#restbar', '#ux-dock']) { const n = $(s); if (n) n.inert = v; }
+    for (const s of ['#app', '#nav', '#restbar', '#ux-dock', '.ux-live-bar']) { const n = $(s); if (n) n.inert = v; }
   }
 
   const baseOpenSheet = openSheet;
