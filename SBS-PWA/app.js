@@ -1295,6 +1295,8 @@ function renderToday(root) {
   setTimeout(scrollPendingItem, 30);
 }
 
+let openWarmup = null;      // a finished warm-up unfolded to look at or untick
+
 /** One exercise on the workout page. Folded it is one line; open it is the work. */
 function exerciseCard(week, it, open) {
   const complete = !it.optional && it.total > 0 && it.done >= it.total;
@@ -1362,23 +1364,40 @@ function liftCardBody(body, week, it) {
 
   const started = entry.sets.some((x) => x.done);
   // Warm-up first on the main lifts: tick it off, then set 1 lights up.
-  const warm = E.isMainLift(liftId) && !started ? warmupSets(plan.weight, liftId) : [];
+  // Once done it stays as one line, also while the working sets go on.
   const ticks = entry.warmup || [];
-  const warmPending = warm.length && !entry.warmupSkipped && warm.some((_, i) => !ticks[i]);
+  const ramp = E.isMainLift(liftId) ? warmupSets(plan.weight, liftId) : [];
+  const warmDone = ramp.length > 0 && ramp.every((_, i) => ticks[i]);
+  const warm = !started || warmDone ? ramp : [];
+  const warmPending = !started && warm.length && !entry.warmupSkipped && warm.some((_, i) => !ticks[i]);
 
   const strip = liftLoadStrip(liftId, plan, entry, warmPending ? warm.find((_, i) => !ticks[i]).weight : null);
   if (strip) body.appendChild(strip);
 
   const list = el('section', `sets-list c-${it.color}`);
   if (warm.length && !entry.warmupSkipped) {
+    const key = sessionKey(week, activeDay) + liftId;
+    const open = !warmDone || openWarmup === key;
+    const island = el('section', `warm-box c-${it.color}${warmDone ? ' is-done' : ''}`);
+    const head = warmDone ? btn('warm-head', null, () => { openWarmup = open ? null : key; render(); }) : el('div', 'warm-head');
+    head.innerHTML = `<span class="grow"><b>${warmDone ? 'Warm-up done' : 'Warm-up'}</b><span>${warm.length} sets, not counted</span></span>`
+      + (warmDone ? `<span class="warm-ok">${ICONS.check}</span><span class="chev${open ? ' up' : ''}">${ICONS.chevron}</span>` : '');
+    if (warmDone) head.setAttribute('aria-expanded', String(open));
+    else head.appendChild(btn('link-btn', 'Skip warm-up', () => { entry.warmupSkipped = true; save(); render(); }));
+    island.appendChild(head);
+    body.appendChild(island);
     let claimedWarm = false;
-    warm.forEach((x, i) => {
+    if (open) warm.forEach((x, i) => {
       const done = !!ticks[i];
       const st = done ? 'done' : (!claimedWarm ? (claimedWarm = true, 'next') : null);
       const per = loadingNote(x.weight, implementOf(liftId), false, plan.liftName);
       const toggle = () => {
         primeAudio();
         entry.warmup = warm.map((_, j) => (j === i ? !done : !!ticks[j]));
+        // The first warm-up starts the workout; taking it back before any set undoes that.
+        const session = ensureSession(week, activeDay);
+        if (!done && !session.startedAt) session.startedAt = logTime();
+        else if (done && !entry.warmup.some(Boolean) && !summariseSession(week, activeDay).setsDone) session.startedAt = null;
         save();
         render();
       };
@@ -1393,7 +1412,7 @@ function liftCardBody(body, week, it) {
         onOptions: toggle
       });
       row.classList.add('is-warmup');
-      list.appendChild(row);
+      island.appendChild(row);
     });
   }
   let nextClaimed = !!warmPending;
@@ -1411,9 +1430,6 @@ function liftCardBody(body, week, it) {
   body.appendChild(list);
 
   const row = el('div', 'ex-actions');
-  if (warmPending) {
-    row.appendChild(btn('link-btn', 'Skip warm-up', () => { entry.warmupSkipped = true; save(); render(); }));
-  }
   const add = btn('add-pill', null, () => {
     entry.sets.push({ weight: null, reps: null, done: false, at: null });
     save();
