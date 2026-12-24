@@ -296,6 +296,29 @@ const ok = (cond, label) => {
       ok(!p.errors.length, `No page errors ${p.errors}`);
     },
 
+    async warmup() {
+      const p = await open(phone);
+      await tap(p, '.next-card .cta');
+      await settle(p);
+      const n = await p.locator('.warm-box .set').count();
+      ok(n > 0 && await p.locator('.sets-list .is-warmup').count() === 0, 'Warm-ups sit in their own box');
+      const chip = () => p.textContent('.topbar-note');
+      await tap(p, '.warm-box .set-circle');
+      const on = await chip();
+      await tap(p, '.warm-box .set-circle');
+      ok(/^Active/.test(on) && await chip() === 'Not started', 'The first warm-up starts the workout, and taking it back undoes that');
+      for (let i = 0; i < n; i++) await tap(p, `.warm-box .set >> nth=${i} >> .set-circle`);
+      ok(await p.locator('.warm-box .set').count() === 0 && /Warm-up done/.test(await p.textContent('.warm-box')), 'Done, they fold to one line');
+      ok(await p.locator('.sets-list .set.is-next').count() === 1, 'and set 1 is next');
+      await tap(p, '.sets-list .set .set-circle');
+      ok(await p.locator('.warm-box.is-done').count() === 1, 'The line stays while the sets go on');
+      await tap(p, '.warm-head');
+      ok(await p.locator('.warm-box .set').count() === n, 'A tap unfolds them');
+      await tap(p, '.warm-head');
+      ok(await p.locator('.warm-box .set').count() === 0, 'and folds them again');
+      ok(!p.errors.length, `No page errors ${p.errors}`);
+    },
+
     async rules() {
       const p = await open(phone);
       ok(await p.evaluate(() => {
