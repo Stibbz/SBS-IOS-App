@@ -89,7 +89,7 @@ const ok = (cond, label) => {
 
   await home();
   await page.locator('.link-btn', { hasText: /^All \d/ }).click();
-  ok((await text('h1')) === 'Workouts', 'Workouts list opens');
+  ok((await text('h1')) === 'Past workouts', 'Workouts list opens');
 
   // Deload week next
   await page.evaluate(() => fillWeeks(6));

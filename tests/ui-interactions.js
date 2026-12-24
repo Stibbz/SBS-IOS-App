@@ -115,15 +115,14 @@ const ok = (cond, label) => {
       await p.waitForTimeout(500);
       const clockBefore = await p.evaluate(() => rest.startedAt);
       await p.click(circle);
-      ok(await set(0) === 'skipped' && await p.textContent(circle) === '0', 'The next tap sets 0, skipped');
-      for (let i = 0; i < 3; i++) await p.click(circle);
-      ok(await set(0) === '3', 'Each tap after that adds a rep');
+      ok(await set(0) === '6', 'The next tap takes one rep off');
       await p.click('.ex-card.open .set >> nth=0 >> .set-reps');
-      ok(await set(0) === '4', 'The big reps number counts too');
+      ok(await set(0) === '5', 'The big reps number counts too');
+      for (let i = 0; i < 6; i++) await p.click(circle);
+      ok(await set(0) === 'skipped' && await p.textContent(circle) === '0', 'It stops at 0, which is skipped');
+      for (let i = 0; i < 4; i++) await p.click('.ex-card.open .set >> nth=0 >> .rep-more');
+      ok(await set(0) === '4', '+ brings it back');
       ok(await p.evaluate(() => rest.startedAt) === clockBefore, 'Correcting reps leaves the rest timer alone');
-      await p.click('.ex-card.open .set >> nth=1 >> .set-circle');
-      await p.click('.toast.undo button');
-      ok(await set(1) === '7', 'Undo brings the reps back');
 
       // − and +: correct a logged set, or set what the tick will log
       const step = (i, b) => p.click(`.ex-card.open .set >> nth=${i} >> .rep-${b}`);
@@ -219,6 +218,7 @@ const ok = (cond, label) => {
       await p.click('.ux-log');
       await settle(p);
       const live = await at();
+      ok(/^Active/.test(await p.textContent('.topbar-note')), 'The active workout says Active');
       const restAt = await p.evaluate(() => rest.startedAt);
       ok(!await bar(), 'Nor inside the workout itself');
       for (const tab of ['Home', 'Program', 'Progress', 'Settings']) {
@@ -228,15 +228,22 @@ const ok = (cond, label) => {
       }
       ok(/Workout active.*1 of \d+ sets/s.test(await p.textContent('.ux-live-bar')), 'With its progress');
 
+      await nav('Home');
+      await settle(p);
+      ok(/Active now/.test(await p.textContent('.week-tile.is-live')) && await p.evaluate(() => !loggedWorkouts().some((x) => x.week === 6 && x.dayIndex === 1)), 'Home marks it active and keeps it out of the past workouts');
       await p.evaluate(() => goToDay(3, 0));
       await settle(p);
-      ok(await bar() && /Past workout/.test(await p.textContent('.topbar')) && /Not active/.test(await p.textContent('.past-note')) && !await p.locator('.ux-dock').isVisible(), 'A past workout says so, and has no log button');
+      ok(await bar() && /Past workout/.test(await p.textContent('.topbar')) && !await p.locator('.ux-dock').isVisible()
+        && await p.locator('#app .set, #app .rep-step, #app .add-pill, #app textarea').count() === 0 && await p.locator('.record .list-row').count() === 6, 'A past workout is a record: labelled, nothing to log or change');
+      await p.click('.btn:has-text("Correct this workout")');
+      await settle(p);
+      ok(/^Correcting/.test(await p.textContent('#app h1')) && /not your active workout/.test(await p.textContent('.past-note')), 'Correcting it is a separate, labelled step');
       await nav('Home');
       await settle(p);
       ok(!await sheet(), 'Only looking asks nothing');
 
       const edit = async () => {
-        await p.evaluate(() => { goToDay(3, 0); openItem(`lift:${days()[0].lifts[0]}`); });
+        await p.evaluate(() => { correctPast(3, 0); openItem(`lift:${days()[0].lifts[0]}`); });
         await settle(p);
         await p.locator('.ex-card.open .set >> nth=0 >> .rep-more').evaluate((n) => n.click());
       };
@@ -249,7 +256,8 @@ const ok = (cond, label) => {
       ok(await sheet() === 1 && await at() === 'today 3-0' && await p.evaluate(() => view) === 'today', 'Leaving asks first');
       await p.click('.sheet .link-btn:text("Keep editing")');
       await settle(p);
-      ok(await reps() === was + 1 && await p.evaluate(() => view) === 'today', 'Keep editing stays');
+      await p.evaluate(() => render());
+      ok(await reps() === was + 1 && /^Correcting/.test(await p.textContent('#app h1')), 'Keep editing stays');
       await p.goBack();
       await settle(p);
       ok(await sheet() === 1, 'The phone\'s own back asks too');
@@ -265,7 +273,7 @@ const ok = (cond, label) => {
 
       // Clearing and logging again in the past: no rest timer, dated that day
       ok(await p.evaluate(() => {
-        goToDay(3, 0);
+        correctPast(3, 0);
         const id = days()[0].lifts[0], e = state.sessions['3-0'].lifts[id], started = rest.startedAt;
         clearLiftSet({ entry: e, index: 0 });
         openItem(`lift:${id}`);
@@ -317,8 +325,8 @@ const ok = (cond, label) => {
       await d.waitForTimeout(600);
       ok(await d.evaluate(() => document.activeElement.matches('.set.is-next .set-circle')), 'Logging by keyboard moves on to the next set');
       await d.locator('.set.is-done .set-circle').focus();
-      for (let i = 0; i < 3; i++) await d.keyboard.press('Enter');
-      ok(await d.evaluate(() => document.activeElement.matches('.set.is-done .set-circle') && document.activeElement.textContent === '2'), 'Counting reps works by keyboard and keeps its place');
+      for (let i = 0; i < 2; i++) await d.keyboard.press('Enter');
+      ok(await d.evaluate(() => document.activeElement.matches('.set.is-done .set-circle') && document.activeElement.textContent === '5'), 'Counting reps works by keyboard and keeps its place');
       await d.locator('.set.is-done .set-body').focus();
       await d.keyboard.press('Enter');
       await settle(d);

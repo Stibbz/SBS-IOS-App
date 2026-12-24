@@ -813,6 +813,7 @@ function render() {
     return;
   }
   $('#nav').classList.remove('hidden');
+  if (!['today', 'exercise'].includes(view) || !isFixing(currentWeek(), activeDay)) fixingPast = null;
 
   if (view === 'home') renderHome(root);
   else if (view === 'summary') renderSummary(root);
@@ -1151,12 +1152,62 @@ function continueWorkout() {
   else goToDay(week, dayIndex);
 }
 
+/* A past workout opens as a record: what was done, nothing to press but the
+   way to correct it. Only while correcting does it look like a workout. */
+let fixingPast = null;
+const isFixing = (week, dayIndex) => fixingPast === sessionKey(week, dayIndex);
+
+function correctPast(week, dayIndex) {
+  goToDay(week, dayIndex);
+  fixingPast = sessionKey(week, dayIndex);
+  render();
+  window.scrollTo(0, 0);
+}
+
+function renderPastRecord(root, week, dayIndex) {
+  const session = ensureSession(week, dayIndex);
+  const at = sessionTime(session);
+  const stats = summariseSession(week, dayIndex);
+
+  const bar = el('div', 'topbar');
+  const back = btn('round-btn', null, () => { view = 'home'; render(); window.scrollTo(0, 0); });
+  back.innerHTML = ICONS.back;
+  back.setAttribute('aria-label', 'Back to home');
+  bar.append(back, el('span', 'topbar-note past', 'Past workout'), el('span', 'spacer'), syncPillButton());
+  root.appendChild(bar);
+
+  const head = el('div', 'page-head');
+  head.appendChild(el('h1', null, at ? fmtDate(new Date(at), { weekday: 'short', day: 'numeric', month: 'short' }) : 'Past workout'));
+  head.appendChild(el('div', 'page-sub', `${days()[dayIndex].name}, week ${week}${session.finishedAt ? '' : ', not finished'}`));
+  root.appendChild(head);
+
+  const vol = stats.volume >= 1000 ? `${(stats.volume / 1000).toFixed(1)}<small> t</small>` : `${Math.round(stats.volume)}<small> ${esc(state.profile.units)}</small>`;
+  const tiles = el('div', 'stat-tiles');
+  tiles.innerHTML = `<div><b>${stats.duration}</b><span>Time</span></div><div><b>${stats.setsDone}</b><span>Sets</span></div><div><b>${vol}</b><span>Volume</span></div>`;
+  root.appendChild(tiles);
+
+  const list = el('section', 'card list record');
+  for (const ex of sessionExercises(week, dayIndex)) {
+    const done = ex.sets.filter((x) => x.done);
+    const row = el('div', 'list-row static');
+    row.appendChild(avatar(ex.name, ex.color, 0, 'small', itemImplement(ex)));
+    const text = el('span', 'grow');
+    text.innerHTML = `<b>${esc(ex.name)}</b><span>${esc(done.length ? setsText(done) : 'Not done')}</span>`;
+    row.appendChild(text);
+    list.appendChild(row);
+  }
+  root.appendChild(list);
+  if (session.notes) root.appendChild(el('div', 'ex-note', session.notes));
+  root.appendChild(btn('btn ghost block', 'Correct this workout', () => correctPast(week, dayIndex)));
+}
+
 function renderToday(root) {
   const week = currentWeek();
   if (activeDay >= days().length) activeDay = 0;
   const day = days()[activeDay];
   watchPast(week, activeDay);
   const past = isPast(week, activeDay);
+  if (past && !isFixing(week, activeDay)) { renderPastRecord(root, week, activeDay); return; }
   if (!past) seedExtras(week, activeDay);
   const items = dayItems(week, activeDay);
   const session = ensureSession(week, activeDay);
@@ -1173,8 +1224,9 @@ function renderToday(root) {
   back.setAttribute('aria-label', 'Back to home');
   bar.appendChild(back);
   const mins = session.startedAt && !session.finishedAt ? Math.floor((Date.now() - session.startedAt) / 60000) : null;
-  if (past) bar.appendChild(el('span', 'topbar-note past', pastEdits.has(sessionKey(week, activeDay)) && pastChanged(pastEdits.get(sessionKey(week, activeDay))) ? 'Past workout, changed' : 'Past workout'));
-  else if (mins != null && mins < 600) bar.appendChild(el('span', 'topbar-note', `${mins} min`));
+  const running = !past && sessionStarted(week, activeDay);
+  bar.appendChild(el('span', `topbar-note ${past ? 'past' : running ? 'live' : 'idle'}`,
+    past ? 'Correcting' : running ? `Active${mins != null && mins < 600 ? `, ${mins} min` : ''}` : 'Not started'));
   bar.appendChild(el('span', 'spacer'));
   bar.appendChild(syncPillButton());
   bar.appendChild(hrButton());
@@ -1182,7 +1234,8 @@ function renderToday(root) {
 
   const head = el('div', 'page-head');
   head.appendChild(el('div', 'page-eyebrow', `${dayDateLabel(week, activeDay)} · ${weekLabel(week)}${rampNote(week)}`));
-  head.appendChild(el('h1', null, `${day.name} · Week ${week}`));
+  const when = past && sessionTime(session);
+  head.appendChild(el('h1', null, when ? `Correcting ${fmtDate(new Date(when), { day: 'numeric', month: 'short' })}` : `${day.name} · Week ${week}`));
   root.appendChild(head);
   const note = pastNote(week, activeDay);
   if (note) root.appendChild(note);
@@ -1448,6 +1501,7 @@ function renderExercisePage(root) {
   const idx = items.findIndex((it) => it.key === activeItem);
   if (idx < 0) { view = 'today'; renderToday(root); return; }
   watchPast(week, activeDay);
+  if (isPast(week, activeDay) && !isFixing(week, activeDay)) { view = 'today'; renderToday(root); return; }
   const it = items[idx];
 
   // Top bar: back to the day, sync, strap
@@ -1716,7 +1770,7 @@ function previousSet(liftId, week, index) {
 
 /**
  * One set. The circle is the reps: tap it to log the set at its target, tap a
- * logged set to put it back to 0 (skipped) and count up from there. Holding
+ * logged set to take a rep off. − and + do both ways; 0 is skipped. Holding
  * the row, or tapping its text, opens the options; swiping it left uncovers
  * Delete. Everything a gesture does is in the options too, for the keyboard.
  */
@@ -1729,8 +1783,8 @@ function setRow({ id, label, reps, weight, sub, state: st, repOut, onTap, onOpti
 
   const circle = btn('set-circle', null, onTap);
   circle.textContent = st === 'skipped' ? '0' : reps.circle;
-  circle.setAttribute('aria-label', st === 'done' ? `${label}: ${reps.circle} reps done. Set to 0`
-    : st === 'skipped' ? `${label}: 0 reps. Add one` : `Log ${label.toLowerCase()}`);
+  circle.setAttribute('aria-label', st === 'done' ? `${label}: ${reps.circle} reps done. Take one off`
+    : st === 'skipped' ? `${label}: 0 reps, skipped` : `Log ${label.toLowerCase()}`);
   row.appendChild(circle);
 
   const body = btn('set-body', null, (ev) => (ev.target.closest('.set-reps') ? onTap() : onOptions()));
@@ -1757,8 +1811,7 @@ function setRow({ id, label, reps, weight, sub, state: st, repOut, onTap, onOpti
 /* ---------- Correcting a set by tapping its reps ------------------------- */
 
 const COUNT_GUARD_MS = 450;
-let counting = null;        // the set being counted up from 0
-let countGuard = 0;         // a double tap must not log a set and zero it
+let countGuard = 0;         // a double tap must not log a set and lower it
 let advanceTimer = null;
 
 /** The reps a row's − and + count from. */
@@ -1782,7 +1835,6 @@ function stepReps(id, s, planned, by, label) {
   document.querySelector('.toast.undo')?.remove();
   Object.assign(s, { done: to > 0, reps: to > 0 ? to : null });
   if (to > 0) { delete s.skipped; if (!s.at) s.at = logTime(); } else s.skipped = true;
-  counting = id;
   say(to > 0 ? `${label}: ${to} reps` : `${label}: 0 reps, skipped`);
   countChanged();
 }
@@ -1811,24 +1863,11 @@ function freeLoadStrip(holder) {
   return holder.name && w > 0 ? loadStrip(holder.name, freeImplement(holder.name), w) : null;
 }
 
-/** Tap on a set that is already logged: 0 first, then one more rep each time. */
+/** Tap on a set that is already logged: one rep off. At 0 it is skipped, and + brings it back. */
 function countReps(id, logged, label) {
   if (Date.now() < countGuard) return;
-  if (logged.done && counting !== id) {
-    const kept = { ...logged };
-    Object.assign(logged, { done: false, skipped: true, reps: null });
-    undoToast(`${label} set to 0`, () => { delete logged.skipped; Object.assign(logged, { done: true, reps: kept.reps }); counting = null; countChanged(); });
-    say(`${label}: 0 reps, skipped`);
-  } else {
-    document.querySelector('.toast.undo')?.remove();
-    logged.reps = (logged.done ? Number(logged.reps) || 0 : 0) + 1;
-    logged.done = true;
-    delete logged.skipped;
-    if (!logged.at) logged.at = logTime();
-    say(`${label}: ${logged.reps} reps`);
-  }
-  counting = id;
-  countChanged();
+  if (logged.skipped) { toast('Already 0. Use + to add reps.', 2000); return; }
+  stepReps(id, logged, null, -1, label);
 }
 function countChanged() {
   save();
@@ -1848,7 +1887,7 @@ function advanceSoon() {
     if (view !== 'today' || at !== `${currentWeek()}-${activeDay}:${activeItem}` || $('#sheet').classList.contains('open')) return;
     const was = activeItem;
     advanceWorkout(currentWeek(), activeDay);
-    if (activeItem !== was) { counting = null; render(); }
+    if (activeItem !== was) render();
   }, 2500);
 }
 
@@ -1884,7 +1923,6 @@ function liftSetRow(o, claim) {
     onTap: () => {
       if (handled(logged)) { countReps(id, logged, label); return; }
       primeAudio();
-      counting = null;
       // The last set's reps move the training max, so they are never guessed:
       // ticking it asks for the count instead of assuming the target.
       if ((isRepOut && logged.reps == null) || (isRir && logged.rir == null)) { openLiftSetSheet(o); return; }
@@ -1970,7 +2008,6 @@ function deleteLiftSet(o) {
   const count = setCountFor(o.liftId, o.week);
   o.entry.sets.splice(o.index, 1);
   if (o.prescribed.kind !== 'extra') o.entry.setCount = count - 1;
-  counting = null;
   save();
   invalidateTm();
   render();
@@ -1981,7 +2018,6 @@ function clearLiftSet({ entry, index }) {
   delete logged.rir;
   delete logged.skipped;
   if (Number(entry.cutoffAt) >= index + 1) delete entry.cutoffAt;
-  counting = null;
   save();
   invalidateTm();
   render();
@@ -2285,7 +2321,6 @@ function freeSetList(week, it) {
       onTap: () => {
         if (handled(s)) { countReps(id, s, `Set ${i + 1}`); return; }
         primeAudio();
-        counting = null;
         // Nothing to go on yet: ask rather than log an empty set.
         if (w == null || r == null) { open(); return; }
         countGuard = Date.now() + COUNT_GUARD_MS;
@@ -2348,14 +2383,12 @@ function openAccessoryNameSheet(current, onPick) {
 
 function deleteFreeSet(holder, i) {
   holder.sets.splice(i, 1);
-  counting = null;
   save();
   render();
 }
 function clearFreeSet(holder, i) {
   Object.assign(holder.sets[i], { weight: null, reps: null, done: false });
   delete holder.sets[i].skipped;
-  counting = null;
   save();
   render();
 }
@@ -3067,7 +3100,6 @@ function resetPast(list) {
   const undo = list.map((p) => [p.key, JSON.stringify(state.sessions[p.key])]);
   const put = (key, json) => { state.sessions[key] = JSON.parse(json); };
   for (const p of list) { put(p.key, p.before); pastEdits.delete(p.key); }
-  counting = null;
   save();
   invalidateTm();
   undoToast('Changes reset', () => { for (const [key, json] of undo) put(key, json); save(); invalidateTm(); render(); });
@@ -3099,12 +3131,17 @@ function pastNote(week, dayIndex) {
   const changed = pastChanged(p);
   const at = sessionTime(state.sessions[p.key]);
   const n = el('div', `past-note${changed ? ' changed' : ''}`);
-  n.innerHTML = `<b>${changed ? 'You changed this past workout' : `Past workout${at ? `, ${esc(fmtDate(new Date(at), { weekday: 'long', day: 'numeric', month: 'long' }))}` : ''}`}</b>`
-    + `<span>${changed ? 'Later weights follow from it.' : 'Not active. You can correct it, and later weights will follow.'}</span>`;
+  n.innerHTML = `<b>${changed ? 'You changed this past workout' : `Correcting a past workout${at ? `, ${esc(fmtDate(new Date(at), { weekday: 'long', day: 'numeric', month: 'long' }))}` : ''}`}</b>`
+    + `<span>${changed ? 'Later weights follow from it.' : 'This is not your active workout. Later weights follow what you change.'}</span>`;
+  if (!changed && isFixing(week, dayIndex)) {
+    const row = el('div', 'past-note-row');
+    row.appendChild(btn('chip-btn', 'Stop correcting', () => { fixingPast = null; render(); window.scrollTo(0, 0); }));
+    n.appendChild(row);
+  }
   if (changed) {
     const row = el('div', 'past-note-row');
-    row.appendChild(btn('chip-btn', 'Reset', () => { resetPast([p]); render(); }));
-    row.appendChild(btn('chip-btn on', 'Save', () => { savePast([p]); render(); }));
+    row.appendChild(btn('chip-btn', 'Reset', () => { fixingPast = null; resetPast([p]); render(); }));
+    row.appendChild(btn('chip-btn on', 'Save', () => { fixingPast = null; savePast([p]); render(); }));
     n.appendChild(row);
   }
   return n;
@@ -3286,15 +3323,17 @@ function renderHome(root) {
   // This week
   root.appendChild(el('h2', 'section-title', 'This week'));
   const tiles = el('div', 'week-tiles');
+  const active = activeWorkout();
   days().forEach((d, i) => {
-    const done = sessionDone(w, i);
+    const live = active && active.week === w && active.dayIndex === i;
+    const done = !live && sessionDone(w, i);
     const isNext = next && next.week === w && next.dayIndex === i;
-    const t = btn(`week-tile${isNext ? ' is-next' : ''}${done ? ' is-done' : ''}`, null, () => goToDay(w, i));
+    const t = btn(`week-tile${isNext ? ' is-next' : ''}${done ? ' is-done' : ''}${live ? ' is-live' : ''}`, null, () => goToDay(w, i));
     const date = scheduleDate(w, i);
     const stats = summariseSession(w, i);
     t.innerHTML = `<span class="muted">${esc(date ? fmtDate(date, { weekday: 'short' }) : (state.config.schedule[i] || ''))}</span>`
       + `<b>${esc(d.name)}</b>`
-      + `<small>${!d.lifts.length ? 'No lifts set' : done ? `✓ ${stats.setsDone} sets` : isNext ? 'Up next' : stats.setsDone ? `${stats.setsDone} sets so far` : 'Planned'}</small>`;
+      + `<small>${!d.lifts.length ? 'No lifts set' : live ? 'Active now' : done ? `✓ ${stats.setsDone} sets` : isNext ? 'Up next' : stats.setsDone ? `${stats.setsDone} sets so far` : 'Planned'}</small>`;
     tiles.appendChild(t);
   });
   root.appendChild(tiles);
@@ -3329,18 +3368,19 @@ function renderHome(root) {
   const recent = loggedWorkouts();
   if (recent.length) {
     const head = el('div', 'section-row');
-    head.appendChild(el('h2', 'section-title', 'Recent workouts'));
+    head.appendChild(el('h2', 'section-title', 'Past workouts'));
     if (recent.length > 5) head.appendChild(btn('link-btn', `All ${recent.length}`, () => { view = 'history'; render(); window.scrollTo(0, 0); }));
     root.appendChild(head);
     root.appendChild(workoutList(recent.slice(0, 5)));
   }
 }
 
-/** Every workout with something logged, newest first. */
+/** Every past workout with something logged, newest first. The active one is not history yet. */
 function loggedWorkouts() {
   const out = [];
+  const a = activeWorkout();
   for (const { session: s, week: wk, dayIndex: d } of cycleSessions()) {
-    if (!days()[d] || !sessionStarted(wk, d)) continue;
+    if (!days()[d] || !sessionStarted(wk, d) || (a && a.week === wk && a.dayIndex === d)) continue;
     out.push({ week: wk, dayIndex: d, at: sessionTime(s) || 0 });
   }
   return out.sort((a, b) => (b.week - a.week) || (b.dayIndex - a.dayIndex));
@@ -3356,8 +3396,8 @@ function renderHistory(root) {
   bar.appendChild(syncPillButton());
   root.appendChild(bar);
   const head = el('div', 'page-head');
-  head.appendChild(el('div', 'page-eyebrow', 'Every logged session'));
-  head.appendChild(el('h1', null, 'Workouts'));
+  head.appendChild(el('div', 'page-eyebrow', 'Every finished session'));
+  head.appendChild(el('h1', null, 'Past workouts'));
   root.appendChild(head);
   const all = loggedWorkouts();
   if (!all.length) { root.appendChild(el('div', 'empty', 'Nothing logged yet.')); return; }
@@ -3395,9 +3435,9 @@ function workoutList(rows) {
     row.setAttribute('aria-expanded', String(open));
     const text = el('span', 'grow');
     const vol = st.volume >= 1000 ? `${(st.volume / 1000).toFixed(1)} t` : `${Math.round(st.volume)} ${state.profile.units}`;
-    text.innerHTML = `<b>${esc(days()[r.dayIndex].name)} · Week ${r.week}</b><span>${st.setsDone} sets · ${vol}${st.duration !== '—' ? ` · ${st.duration}` : ''}</span>`;
+    text.innerHTML = `<b>${esc(r.at ? fmtDate(new Date(r.at), { weekday: 'short', day: 'numeric', month: 'short' }) : days()[r.dayIndex].name)}</b>`
+      + `<span>${esc(days()[r.dayIndex].name)}, week ${r.week} · ${st.setsDone} sets · ${vol}</span>`;
     row.appendChild(text);
-    row.appendChild(el('span', 'list-mid', r.at ? fmtDate(new Date(r.at), { weekday: 'short', day: 'numeric', month: 'short' }) : ''));
     const chev = el('span', 'list-chev wk-chev');
     chev.innerHTML = ICONS.next;
     row.appendChild(chev);
@@ -3602,7 +3642,7 @@ function renderSummary(root) {
   check.innerHTML = ICONS.check;
   hero.appendChild(check);
   hero.appendChild(el('div', 'page-eyebrow', `Week ${week} · ${day.name}${session.finishedAt ? ` · ${fmtDate(new Date(session.finishedAt))}` : ''}`));
-  hero.appendChild(el('h1', null, session.finishedAt ? 'Workout complete' : 'Workout so far'));
+  hero.appendChild(el('h1', null, old ? 'Past workout' : session.finishedAt ? 'Workout complete' : 'Workout so far'));
   root.appendChild(hero);
   const note = old && pastNote(week, dayIndex);
   if (note) root.appendChild(note);
@@ -3693,7 +3733,7 @@ function renderSummary(root) {
 
   root.appendChild(btn('btn cta', 'Done', () => { view = summaryReturn; render(); window.scrollTo(0, 0); }));
   if (old) {
-    root.appendChild(btn('btn ghost', 'Correct this workout', () => goToDay(week, dayIndex)));
+    root.appendChild(btn('btn ghost', 'Correct this workout', () => correctPast(week, dayIndex)));
   } else if (session.finishedAt) {
     root.appendChild(btn('btn ghost', 'Reopen this workout', () => {
       session.finishedAt = null;
