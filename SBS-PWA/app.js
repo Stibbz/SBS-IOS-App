@@ -7,6 +7,7 @@
 'use strict';
 
 const E = window.SBSEngine;
+const G = window.SBSGear;
 const H = window.SBSHrm;
 
 /* ==========================================================================
@@ -462,7 +463,6 @@ const rest = {
   startedAt: 0,
   context: null,     // { exerciseKind, setKind, liftName, setNo }
   hrPeak: null,
-  announced: false,
   manualTarget: null
 };
 
@@ -475,7 +475,7 @@ function keepRest() {
   try {
     if (rest.active) {
       localStorage.setItem(REST_KEY, JSON.stringify({
-        startedAt: rest.startedAt, context: rest.context, manualTarget: rest.manualTarget, announced: rest.announced
+        startedAt: rest.startedAt, context: rest.context, manualTarget: rest.manualTarget
       }));
     } else {
       localStorage.removeItem(REST_KEY);
@@ -489,7 +489,7 @@ function restoreRest() {
   // Older than 15 minutes: that rest is long over.
   if (!saved || !(Date.now() - saved.startedAt < 15 * 60 * 1000)) { keepRest(); return; }
   Object.assign(rest, { active: true, startedAt: saved.startedAt, context: saved.context,
-    manualTarget: saved.manualTarget || null, announced: !!saved.announced, hrPeak: null });
+    manualTarget: saved.manualTarget || null, hrPeak: null });
   requestWakeLock();
   renderRestBar();
   if (!ticker) ticker = setInterval(tickRest, 250);
@@ -500,7 +500,6 @@ function startRest(context, hrPeak) {
   rest.startedAt = Date.now();
   rest.context = context;
   rest.hrPeak = hrPeak || hr.peakThisSet || null;
-  rest.announced = false;
   rest.manualTarget = null;
   hr.peakThisSet = null;
   requestWakeLock();
@@ -543,14 +542,11 @@ function restVerdict() {
 function tickRest() {
   if (!rest.active) return;
   const verdict = restVerdict();
-  renderRestBar(verdict);
-  if (verdict.ready && !rest.announced) {
-    rest.announced = true;
-    keepRest();
-    cueReady();
-  }
-  // Nobody needs a timer five minutes after it said go.
-  if (verdict.ready && restElapsed() > verdict.targetSec + 300) stopRest();
+  if (!verdict.ready) { renderRestBar(verdict); return; }
+  // Rest is over: ring once and get out of the way. If the app was asleep when
+  // it ended, a bell minutes late would only confuse.
+  if (restElapsed() < verdict.targetSec + 10) cueReady();
+  stopRest();
 }
 
 /* ---- cues ---------------------------------------------------------------- */
@@ -584,52 +580,70 @@ function beep(times = 2) {
 }
 
 /**
- * A ring bell, struck three times like the start of a round. Synthesised
- * here (no audio file): a few inharmonic partials of a struck bell, each with
- * its own decay, plus a short click for the hammer.
+ * The bell that starts a round: a shallow steel gong hit hard three times with
+ * a metal hammer. Computed here (no audio file) from how such a bell rings.
+ * Its overtones sit at roughly 1, 2.8, 5.4, 8.8 and 12.9 times the lowest
+ * note, the high ones loudest at the hit and first to die, and each is a pair
+ * a fraction apart, which gives the ring its beat. The next blow lands on a
+ * bell that is still sounding.
  */
-function bell(strikes = 3) {
-  if (!audioCtx || !state.profile.audioCue) return;
-  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-  const base = 1150;
-  const partials = [[1, 0.5, 1.6], [2.32, 0.28, 1.1], [3.06, 0.18, 0.8], [4.16, 0.12, 0.55], [5.43, 0.07, 0.35]];
-  const master = audioCtx.createGain();
-  master.gain.value = 0.32;
-  master.connect(audioCtx.destination);
-  const now = audioCtx.currentTime + 0.02;
+function ringBell(rate, strikes = 3) {
+  const GAP = 0.34, TAIL = 3.2;
+  const out = new Float32Array(Math.ceil(rate * (GAP * (strikes - 1) + TAIL)));
+  // [frequency, loudness, seconds until it has faded to a thousandth, split in Hz]
+  const modes = [
+    [586, 0.34, 3.2, 1.6], [1655, 1, 2.9, 2.7], [2210, 0.36, 1.9, 3.4], [3172, 0.8, 1.9, 4.2], [4240, 0.3, 1.1, 5],
+    [5140, 0.5, 1, 6.5], [7540, 0.34, 0.55, 9], [10200, 0.2, 0.28, 12]
+  ].filter(([f]) => f < rate * 0.45);
+  let seed = 20;
+  const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
   for (let k = 0; k < strikes; k++) {
-    const t = now + k * 0.32;
-    for (const [ratio, amp, decay] of partials) {
-      const osc = audioCtx.createOscillator();
-      const g = audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = base * ratio;
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(amp, t + 0.004);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
-      osc.connect(g).connect(master);
-      osc.start(t);
-      osc.stop(t + decay + 0.05);
+    const from = Math.round(k * GAP * rate);
+    const force = k === strikes - 1 ? 1 : 0.88;
+    modes.forEach(([f, amp, fade, split], m) => {
+      const n = Math.min(out.length - from, Math.round(fade * rate));
+      const decay = Math.exp(-6.9 / (fade * rate));
+      const a = 2 * Math.PI * f / rate, b = 2 * Math.PI * (f + split) / rate;
+      let env = amp * force;
+      for (let i = 0; i < n; i++) {
+        const attack = i < 24 ? i / 24 : 1;
+        out[from + i] += env * attack * (Math.sin(a * i + m + k) * 0.6 + Math.sin(b * i + m * 2) * 0.4);
+        env *= decay;
+      }
+    });
+    // Hammer on steel: a click of bright noise, gone in 15 ms.
+    const click = Math.round(0.015 * rate);
+    let last = 0;
+    for (let i = 0; i < click; i++) {
+      const w = noise();
+      out[from + i] += (w - last) * 1.1 * force * (1 - i / click) ** 3;
+      last = w;
     }
-    // The hammer: a few milliseconds of filtered noise.
-    const len = Math.floor(audioCtx.sampleRate * 0.012);
-    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = audioCtx.createBufferSource();
-    src.buffer = buf;
-    const hp = audioCtx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 2500;
-    const ng = audioCtx.createGain();
-    ng.gain.value = 0.35;
-    src.connect(hp).connect(ng).connect(master);
-    src.start(t);
   }
+  // Pushed a little past clean, like a loud bell through a hall, then to full level.
+  let peak = 0;
+  for (let i = 0; i < out.length; i++) { out[i] = Math.tanh(out[i] * 0.75); peak = Math.max(peak, Math.abs(out[i])); }
+  for (let i = 0; i < out.length; i++) out[i] *= 0.92 / peak;
+  return out;
+}
+
+let bellBuffer = null;
+function bell() {
+  if (!audioCtx || !state.profile.audioCue) return;
+  if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+  if (!bellBuffer) {
+    const data = ringBell(audioCtx.sampleRate);
+    bellBuffer = audioCtx.createBuffer(1, data.length, audioCtx.sampleRate);
+    bellBuffer.getChannelData(0).set(data);
+  }
+  const src = audioCtx.createBufferSource();
+  src.buffer = bellBuffer;
+  src.connect(audioCtx.destination);
+  src.start();
 }
 
 function playRestSound() {
-  if (state.profile.restSound === 'beep') beep(2); else bell(3);
+  if (state.profile.restSound === 'beep') beep(2); else bell();
 }
 
 function cueReady() {
@@ -972,25 +986,6 @@ function initials(name) {
   return clash ? String(name).trim().slice(0, 2).toUpperCase() : mine;
 }
 
-/* What each implement looks like in an avatar: the thing in your hands, so a
-   list of exercises reads as bar, dumbbells, stack or cable before the names
-   do. Drawn on a 24 grid in the lift's own colour. */
-const IMPLEMENT_GLYPH = {
-  barbell: '<path d="M1.5 11h21v2h-21z"/><rect x="4" y="6" width="2.6" height="12" rx="1"/><rect x="7.2" y="8" width="2" height="8" rx="0.8"/>'
-    + '<rect x="17.4" y="6" width="2.6" height="12" rx="1"/><rect x="14.8" y="8" width="2" height="8" rx="0.8"/>',
-  dumbbell: '<rect x="8" y="10.8" width="8" height="2.4" rx="1.2"/><rect x="2.5" y="6.5" width="5" height="11" rx="1.8"/>'
-    + '<rect x="16.5" y="6.5" width="5" height="11" rx="1.8"/><rect x="7" y="9" width="1.6" height="6" rx="0.6"/><rect x="15.4" y="9" width="1.6" height="6" rx="0.6"/>',
-  machine: '<rect x="11" y="1.5" width="2" height="21" rx="1" opacity="0.45"/>'
-    + '<rect x="5" y="3" width="14" height="3.2" rx="1"/><rect x="5" y="7.4" width="14" height="3.2" rx="1"/><rect x="5" y="11.8" width="14" height="3.2" rx="1"/>'
-    + '<rect x="5" y="16.2" width="14" height="3.2" rx="1" opacity="0.35"/><rect x="5" y="20.6" width="14" height="2" rx="1" opacity="0.35"/>'
-    + '<circle cx="21" cy="13.4" r="1.7"/>',
-  cable: '<circle cx="12" cy="5" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="5" r="1"/>'
-    + '<path d="M12 8.4V15" stroke="currentColor" stroke-width="1.6"/>'
-    + '<path d="M7.5 15.5h9l-1.6 5.5H9.1Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
-  bodyweight: '<circle cx="12" cy="4.2" r="2.6"/>'
-    + '<path d="M12 8v7.5M5.5 10.6 12 9l6.5 1.6M12 15.5l-3.6 6.2M12 15.5l3.6 6.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
-};
-
 /** How a free exercise (upper back, accessory) is loaded, guessed from its name. */
 const freeImplement = (name) => E.implementFromName(name, false);
 
@@ -1002,11 +997,11 @@ const freeImplement = (name) => E.implementFromName(name, false);
 function avatar(name, color, pct, size, implement) {
   const a = el('span', `avatar c-${color}${size ? ` ${size}` : ''}`);
   a.style.setProperty('--p', String(Math.max(0, Math.min(1, pct || 0))));
-  const glyph = implement && IMPLEMENT_GLYPH[implement];
+  const glyph = implement && G.glyph(G.gearOf(name, implement));
   if (glyph) {
     a.classList.add('has-glyph');
     a.dataset.implement = implement;
-    a.insertAdjacentHTML('beforeend', `<svg class="glyph" viewBox="0 0 24 24" fill="currentColor">${glyph}</svg>`);
+    a.insertAdjacentHTML('beforeend', glyph);
   } else {
     a.appendChild(el('span', null, initials(name)));
   }
@@ -1200,7 +1195,15 @@ function renderToday(root) {
   root.appendChild(renderSessionCard(week, activeDay, items));
 
   const list = el('div', 'ex-stack');
-  for (const it of items) list.appendChild(exerciseCard(week, it, it.key === activeItem));
+  for (const it of items) {
+    const card = exerciseCard(week, it, it.key === activeItem);
+    list.appendChild(it.kind !== 'acc' || session.finishedAt ? card : swipeable(card, {
+      handle: card.querySelector('.ex-card-head'),
+      label: 'Delete',
+      name: `${it.name} from today`,
+      act: () => { session.accessories.splice(it.index, 1); activeItem = null; save(); render(); }
+    }));
+  }
   const add = btn('list-row add card', null, () => openAccessoryNameSheet('', (name) => {
     session.accessories.push({ name, adhoc: true, sets: carryForward(week, activeDay, 'accessory', name, 3) });
     save();
@@ -1311,24 +1314,24 @@ function liftCardBody(body, week, it) {
     warm.forEach((x, i) => {
       const done = !!ticks[i];
       const st = done ? 'done' : (!claimedWarm ? (claimedWarm = true, 'next') : null);
-      const per = loadingNote(x.weight, implementOf(liftId));
+      const gear = G.gearOf(plan.liftName, implementOf(liftId));
+      const per = loadingNote(x.weight, implementOf(liftId), false, gear);
+      const toggle = () => {
+        primeAudio();
+        entry.warmup = warm.map((_, j) => (j === i ? !done : !!ticks[j]));
+        save();
+        render();
+      };
       const row = setRow({
         label: `Warm-up ${i + 1}`,
         reps: { circle: done ? '✓' : String(x.reps), text: String(x.reps) },
         weight: fmtNum(x.weight),
         sub: per,
         state: st,
-        onTick: () => {
-          primeAudio();
-          entry.warmup = warm.map((_, j) => (j === i ? !done : !!ticks[j]));
-          save();
-          render();
-        },
-        onEdit: () => {
-          entry.warmup = warm.map((_, j) => (j === i ? !done : !!ticks[j]));
-          save();
-          render();
-        },
+        id: `w${i}`,
+        gear,
+        onTap: toggle,
+        onOptions: toggle,
         loadFor: x.weight,
         loadTitle: `Warm-up ${i + 1}`,
         loadImplement: implementOf(liftId)
@@ -1601,10 +1604,10 @@ const warmupOpen = new Set();
  * to you; this is the usual bar, then roughly 50 / 70 / 85% with falling reps.
  */
 function warmupSets(weight, liftId) {
-  const bar = Number(state.profile.barWeight) || 0;
+  const bar = !liftId || implementOf(liftId) === 'barbell' ? Number(state.profile.barWeight) || 0 : 0;
   const step = liftId ? stepFor(liftId) : Number(state.profile.rounding) || 2.5;
   const out = [];
-  if (weight - bar >= 10) out.push({ weight: bar, reps: 10 });
+  if (bar && weight - bar >= 10) out.push({ weight: bar, reps: 10 });
   for (const [pct, reps] of [[0.5, 5], [0.7, 3], [0.85, 2]]) {
     const w = E.mround(weight * pct, step);
     if (w > bar && w < weight && !out.some((x) => x.weight === w)) out.push({ weight: w, reps });
@@ -1703,46 +1706,91 @@ function previousSet(liftId, week, index) {
 }
 
 /**
- * One set, Liftin-style: the circle on the left is the tick (it shows the
- * rep target, or the reps done), the big line is reps × weight, and the bar
- * on the right shows how to load it. Tapping the text opens the editor.
+ * One set. The circle is the reps: tap it to log the set at its target, tap a
+ * logged set to put it back to 0 (skipped) and count up from there. Holding
+ * the row, or tapping its text, opens the options; swiping it left uncovers
+ * Delete. Everything a gesture does is in the options too, for the keyboard.
  */
-function setRow({ label, reps, weight, sub, state: st, repOut, onTick, onEdit, onSkip, loadFor, loadTitle, loadImplement }) {
+function setRow({ id, label, reps, weight, sub, state: st, repOut, onTap, onOptions, onDelete, deleteLabel, loadFor, loadTitle, loadImplement, gear }) {
   const row = el('div', 'set');
   if (st) row.classList.add(`is-${st}`);
   if (repOut) row.classList.add('is-repout');
+  row.dataset.set = id;
+  const logged = st === 'done' || st === 'skipped';
 
-  // A logged set is locked: tapping it opens the editor (with Clear) rather
-  // than silently undoing it.
-  const circle = btn('set-circle', null, st === 'done' || st === 'skipped' ? onEdit : onTick);
-  circle.textContent = st === 'skipped' ? '–' : reps.circle;
-  circle.setAttribute('aria-label', st === 'done' ? `${label} done, tap to edit` : `Log ${label.toLowerCase()}`);
+  const circle = btn('set-circle', null, onTap);
+  circle.textContent = st === 'skipped' ? '0' : reps.circle;
+  circle.setAttribute('aria-label', st === 'done' ? `${label}: ${reps.circle} reps done. Set to 0`
+    : st === 'skipped' ? `${label}: 0 reps. Add one` : `Log ${label.toLowerCase()}`);
   row.appendChild(circle);
 
-  const body = btn('set-body', null, onEdit);
+  const body = btn('set-body', null, (ev) => (ev.target.closest('.set-reps') ? onTap() : onOptions()));
   body.innerHTML = `<span class="set-label">${esc(label)}</span>`
-    + `<span class="set-main"><b>${esc(reps.text)}</b><i>×</i><b>${esc(weight)}</b>${weight === 'BW' ? '' : `<small>${esc(state.profile.units)}</small>`}</span>`
+    + `<span class="set-main"><b class="set-reps">${esc(st === 'skipped' ? '0' : reps.text)}</b><i>×</i><b>${esc(weight)}</b>${weight === 'BW' ? '' : `<small>${esc(state.profile.units)}</small>`}</span>`
     + (sub ? `<span class="set-sub">${esc(sub)}</span>` : '');
-  body.setAttribute('aria-label', `${label}: ${reps.text} reps at ${weight} ${state.profile.units}. Edit`);
+  body.setAttribute('aria-label', `${label}: ${logged ? reps.circle : reps.text} reps at ${weight} ${state.profile.units}. Options`);
   row.appendChild(body);
 
-  // The set due now can be skipped, so a workout that went wrong can still be ticked through.
-  if (st === 'next' && onSkip) {
-    row.classList.add('has-skip');
-    const skip = btn('set-skip', 'Skip', onSkip);
-    skip.setAttribute('aria-label', `Skip ${label.toLowerCase()}`);
-    row.appendChild(skip);
-  }
-  // The loading graphic opens the breakdown for whatever this lift is loaded
-  // with, and that sheet warns when the weight cannot actually be made.
-  const kind = E.IMPLEMENT_GRAPHIC[loadImplement || 'barbell'];
-  if (loadFor != null && kind && st !== 'skipped') {
-    const bar = btn('barbell-btn', null, () => openLoadSheet(loadFor, loadImplement, loadTitle || label));
-    bar.appendChild(loadGraphic(kind, loadFor));
-    bar.setAttribute('aria-label', `${E.IMPLEMENT_LABELS[loadImplement || 'barbell']} loading for ${fmtNum(loadFor)} ${state.profile.units}`);
+  // The drawing opens the breakdown for whatever this lift is loaded with,
+  // and that sheet warns when the weight cannot actually be made.
+  const pic = G.rowPicture(gear, loadFor, state.profile);
+  if (pic) {
+    const opens = loadFor != null && E.IMPLEMENT_GRAPHIC[loadImplement || 'barbell'];
+    const bar = opens ? btn('barbell-btn', null, () => openLoadSheet(loadFor, loadImplement, loadTitle || label)) : el('span', 'barbell-btn');
+    bar.innerHTML = `<span class="barbell">${pic}</span>`;
+    if (opens) bar.setAttribute('aria-label', `${E.IMPLEMENT_LABELS[loadImplement || 'barbell']} loading for ${fmtNum(loadFor)} ${state.profile.units}`);
     row.appendChild(bar);
   }
-  return row;
+  onHold(row, onOptions);
+  return onDelete ? swipeable(row, { label: deleteLabel || 'Delete', act: onDelete }) : row;
+}
+
+/* ---------- Correcting a set by tapping its reps ------------------------- */
+
+const COUNT_GUARD_MS = 450;
+let counting = null;        // the set being counted up from 0
+let countGuard = 0;         // a double tap must not log a set and zero it
+let advanceTimer = null;
+
+/** Tap on a set that is already logged: 0 first, then one more rep each time. */
+function countReps(id, logged, label) {
+  if (Date.now() < countGuard) return;
+  if (logged.done && counting !== id) {
+    const kept = { ...logged };
+    Object.assign(logged, { done: false, skipped: true, reps: null });
+    undoToast(`${label} set to 0`, () => { delete logged.skipped; Object.assign(logged, { done: true, reps: kept.reps }); counting = null; countChanged(); });
+    say(`${label}: 0 reps, skipped`);
+  } else {
+    document.querySelector('.toast.undo')?.remove();
+    logged.reps = (logged.done ? Number(logged.reps) || 0 : 0) + 1;
+    logged.done = true;
+    delete logged.skipped;
+    if (!logged.at) logged.at = Date.now();
+    say(`${label}: ${logged.reps} reps`);
+  }
+  counting = id;
+  countChanged();
+}
+function countChanged() {
+  save();
+  invalidateTm();
+  advanceSoon();
+  render();
+}
+
+/**
+ * A tap that finishes an exercise leaves it open for a moment, so the reps can
+ * still be corrected with the next tap. Then it folds and the next one opens.
+ */
+function advanceSoon() {
+  clearTimeout(advanceTimer);
+  const at = `${currentWeek()}-${activeDay}:${activeItem}`;
+  advanceTimer = setTimeout(() => {
+    if (view !== 'today' || at !== `${currentWeek()}-${activeDay}:${activeItem}` || $('#sheet').classList.contains('open')) return;
+    const was = activeItem;
+    advanceWorkout(currentWeek(), activeDay);
+    if (activeItem !== was) { counting = null; render(); }
+  }, 2500);
 }
 
 function liftSetRow(o, claim) {
@@ -1755,46 +1803,46 @@ function liftSetRow(o, claim) {
   const repsText = logged.reps != null ? String(logged.reps) : target;
   const st = logged.done ? 'done' : logged.skipped ? 'skipped' : (claim() ? 'next' : null);
 
-  const perSide = (weight - state.profile.barWeight) / 2;
+  const implement = implementOf(liftId);
+  const gear = G.gearOf(plan.liftName, implement);
   const prev = previousSet(liftId, week, index);
   const subParts = [];
-  if (perSide > 0) subParts.push(`${fmtNum(perSide)} ${state.profile.units} / side`);
+  if (weight != null) subParts.push(loadingNote(weight, implement, false, gear).replace('pin at plate', 'pin'));
   if (prev) subParts.push(`last ${prev.reps} × ${fmtNum(prev.weight)}`);
 
+  const id = `${week}-${o.dayIndex}:${liftId}:${index}`;
+  const label = `${isRepOut || isRir ? 'Last set' : prescribed.kind === 'extra' ? 'Extra set' : `Set ${prescribed.index}`}`;
   return setRow({
-    label: `${isRepOut || isRir ? 'Last set' : prescribed.kind === 'extra' ? 'Extra set' : `Set ${prescribed.index}`}${logged.skipped ? ' · skipped' : ''}`,
+    id,
+    label: `${label}${logged.skipped ? ' · skipped' : ''}`,
     reps: { circle: logged.done ? String(logged.reps ?? '✓') : target, text: repsText },
-    weight: fmtNum(weight),
+    weight: weight == null ? 'BW' : fmtNum(weight),
     sub: isRir ? [`@ ${prescribed.targetRir} RIR${logged.rir != null ? ` · you rated ${logged.rir}` : ''}`, ...subParts].join(' · ') : subParts.join(' · '),
     state: st,
     repOut: isRepOut || isRir,
     loadFor: weight,
     loadTitle: plan.liftName,
-    loadImplement: implementOf(liftId),
-    onEdit: () => openLiftSetSheet(o),
-    onSkip: () => skipLiftSet(o),
-    onTick: () => {
+    loadImplement: implement,
+    gear,
+    onOptions: () => openLiftSetSheet(o),
+    onDelete: () => (canDeleteLiftSet(o) ? deleteLiftSet(o) : clearLiftSet(o)),
+    deleteLabel: canDeleteLiftSet(o) ? 'Delete' : 'Clear',
+    onTap: () => {
+      if (handled(logged)) { countReps(id, logged, label); return; }
       primeAudio();
+      counting = null;
       // The last set's reps move the training max, so they are never guessed:
       // ticking it asks for the count instead of assuming the target.
       if ((isRepOut && logged.reps == null) || (isRir && logged.rir == null)) { openLiftSetSheet(o); return; }
-      completeLiftSet(o, weight, logged.reps ?? prescribed.targetReps ?? null);
+      countGuard = Date.now() + COUNT_GUARD_MS;
+      completeLiftSet({ ...o, tapped: true }, weight, logged.reps ?? prescribed.targetReps ?? null);
       if (plan.rirCutoff != null && !(Number(entry.cutoffAt) > 0)) openCutoffSheet(o);
     }
   });
 }
 
-/** Competition colours by plate size, and a drawing height. Pounds map to the nearest kg plate. */
-function plateStyle(p) {
-  const k = state.profile.units === 'kg' ? p : ({ 45: 20, 35: 15, 25: 10, 10: 5, 5: 2.5, 2.5: 1.25 }[p] ?? 1.25);
-  return {
-    25: ['#e5484d', 54], 20: ['#3e7bfa', 54], 15: ['#f5c451', 48], 10: ['#45c486', 42],
-    5: ['#ececec', 32], 2.5: ['#5a5a5f', 26], 1.25: ['#b8b8bc', 22], 0.5: ['#8a8a90', 18]
-  }[k] || ['#8a8a90', 18];
-}
-
 /** One line of how a weight is made up, for a set row's subtitle. */
-function loadingNote(weight, implement, lower = false) {
+function loadingNote(weight, implement, lower = false, gear = '') {
   const w = Number(weight) || 0;
   if (implement === 'dumbbell') return `${fmtNum(w)} ${state.profile.units} per hand`;
   if (implement === 'machine' || implement === 'cable') {
@@ -1802,6 +1850,7 @@ function loadingNote(weight, implement, lower = false) {
     return `pin at plate ${plan.pin}`;
   }
   if (implement === 'bodyweight') return lower ? 'bodyweight' : 'Bodyweight';
+  if (gear === 'tbar') return `${fmtNum(w)} ${state.profile.units} on the end`;
   const bar = Number(state.profile.barWeight) || 0;
   if (w <= bar) return lower ? 'empty bar' : 'Empty bar';
   return `${fmtNum((w - bar) / 2)} ${state.profile.units} / side`;
@@ -1827,85 +1876,6 @@ function loadingDetail(weight, implement) {
   return `Per side: ${p.plates.join(' + ') || '—'}${p.ok ? '' : ` (+${p.leftover} unloadable)`}`;
 }
 
-/** The loading graphic for one set row: a loaded bar, a dumbbell or a stack. */
-function loadGraphic(kind, weight) {
-  if (kind === 'dumbbell') return dumbbellGraphic(weight);
-  if (kind === 'stack') return stackGraphic(weight);
-  return barbellGraphic(weight);
-}
-
-/* A dumbbell, drawn side on: a handle with a bell at each end. The weight is
-   per hand, so there is nothing to split - the bells grow with the load
-   instead, which is what tells a light row from a heavy one at a glance. */
-function dumbbellGraphic(weight) {
-  const wrap = el('div', 'barbell dumbbell');
-  wrap.setAttribute('aria-hidden', 'true');
-  const w = Number(weight) || 0;
-  // The bells grow with the square root of the load, so a light dumbbell and
-  // a heavy one look different without the heavy one outgrowing the row.
-  const unit = state.profile.units === 'kg' ? 1 : 0.45;
-  const h = Math.max(16, Math.min(50, 16 + Math.sqrt(Math.max(0, w) * unit) * 7));
-  const ok = E.dumbbellPlan(w, E.incrementFor('dumbbell', state.profile.increments, state.profile.rounding)).ok;
-  const fill = ok ? '#3e7bfa' : '#8a8a90';
-  const bell = (x) => `<rect x="${x}" y="${30 - h / 2}" width="11" height="${h}" rx="3.5" fill="${fill}"/>`
-    + `<rect x="${x + 11}" y="${30 - h / 4}" width="4" height="${h / 2}" rx="1.5" fill="${fill}" opacity="0.75"/>`;
-  wrap.innerHTML = '<svg viewBox="0 0 90 60" width="90" height="60">'
-    + `<rect x="26" y="27" width="38" height="6" rx="3" fill="#4a4a4f"/>`
-    + bell(15) + `<g transform="translate(90,0) scale(-1,1)">${bell(15)}</g>`
-    + '</svg>';
-  return wrap;
-}
-
-/* A selectorised stack, drawn top down: the plates above the pin are the ones
-   that come up, so the lower the pin the more weight. The pin itself is the
-   peg on the right of the last selected plate. */
-function stackGraphic(weight) {
-  const wrap = el('div', 'barbell stack');
-  wrap.setAttribute('aria-hidden', 'true');
-  const plan = E.stackPlan(weight, state.profile.stackStep);
-  const ROWS = 11;
-  const shown = Math.min(plan.pin, ROWS);
-  let rows = '';
-  for (let i = 0; i < ROWS; i++) {
-    const on = i < shown;
-    rows += `<rect x="20" y="${3 + i * 5}" width="40" height="3.6" rx="1.2" `
-      + `fill="${on ? (plan.ok ? '#3e7bfa' : '#8a8a90') : '#2e2e33'}"/>`;
-  }
-  // The pin sits under the last selected plate; a stack deeper than the
-  // drawing gets an arrow instead, and the sheet gives the real number.
-  const deeper = plan.pin > ROWS;
-  const pinY = 3 + Math.max(0, shown - 1) * 5 + 1.8;
-  const pin = plan.pin === 0 ? ''
-    : deeper ? `<path d="M64 ${pinY - 4} l5 5 l-5 5 z" fill="#f5c451"/>`
-      : `<rect x="62" y="${pinY - 1.6}" width="12" height="3.2" rx="1.6" fill="#f5c451"/>`
-        + `<circle cx="76" cy="${pinY}" r="2.6" fill="#f5c451"/>`;
-  wrap.innerHTML = '<svg viewBox="0 0 90 60" width="90" height="60">'
-    + '<rect x="37" y="0" width="6" height="58" rx="3" fill="#3a3a3f"/>'
-    + rows + pin + '</svg>';
-  return wrap;
-}
-
-/** Bar, collar and plates for one side, coloured by plate size. */
-function barbellGraphic(weight) {
-  const wrap = el('div', 'barbell');
-  wrap.setAttribute('aria-hidden', 'true');
-  const res = E.platesFor(weight, state.profile.barWeight, state.profile.plates);
-  const kg = state.profile.units === 'kg';
-  let x = 12;
-  let plates = '';
-  for (const p of res.plates.slice(0, 8)) {
-    const [fill, h] = plateStyle(p);
-    const w = p >= (kg ? 10 : 25) ? 7 : 5;
-    plates += `<rect x="${x}" y="${30 - h / 2}" width="${w}" height="${h}" rx="1.5" fill="${fill}"/>`;
-    x += w + 1.5;
-  }
-  wrap.innerHTML = `<svg viewBox="0 0 90 60" width="90" height="60">`
-    + `<rect x="0" y="27" width="90" height="6" rx="3" fill="#4a4a4f"/>`
-    + `<rect x="7" y="22" width="4" height="16" rx="1" fill="#6a6a70"/>`
-    + plates + '</svg>';
-  return wrap;
-}
-
 function completeLiftSet(o, weight, reps, rir) {
   const { entry, index, prescribed, plan, liftId } = o;
   const logged = entry.sets[index];
@@ -1925,7 +1895,39 @@ function completeLiftSet(o, weight, reps, rir) {
   });
   save();
   invalidateTm();
-  advanceWorkout(o.week, o.dayIndex);
+  if (o.tapped) advanceSoon(); else advanceWorkout(o.week, o.dayIndex);
+  render();
+}
+
+/**
+ * Deleting a planned set makes today one set shorter. The program's last set
+ * stays: its reps move the training max, and without it an ordinary set would
+ * be judged as the last one. The same goes for programs that fix or count the
+ * sets themselves. Those sets can be cleared instead.
+ */
+function canDeleteLiftSet(o) {
+  if (o.prescribed.kind === 'extra') return true;
+  const count = setCountFor(o.liftId, o.week);
+  return ['repout', 'lastSetRir'].includes(E.PROGRAMS[programId()].style) && o.index < count - 1 && count > 2;
+}
+function deleteLiftSet(o) {
+  const count = setCountFor(o.liftId, o.week);
+  o.entry.sets.splice(o.index, 1);
+  if (o.prescribed.kind !== 'extra') o.entry.setCount = count - 1;
+  counting = null;
+  save();
+  invalidateTm();
+  render();
+}
+function clearLiftSet({ entry, index }) {
+  const logged = entry.sets[index];
+  Object.assign(logged, { weight: null, reps: null, done: false, at: null });
+  delete logged.rir;
+  delete logged.skipped;
+  if (Number(entry.cutoffAt) >= index + 1) delete entry.cutoffAt;
+  counting = null;
+  save();
+  invalidateTm();
   render();
 }
 
@@ -2065,7 +2067,8 @@ function openLiftSetSheet(o) {
     repOut: isRepOut ? { liftId, week, target: plan.effectiveRepOut } : null,
     rir: prescribed.kind === 'rir' ? { liftId, week, target: prescribed.targetRir, goal: count, value: logged.rir ?? null } : null,
     done: logged.done,
-    removable: prescribed.kind === 'extra',
+    review: o.review,
+    removable: canDeleteLiftSet(o),
     onLog: (w, r, rir) => {
       if (o.review && !logged.done) {
         // Fixing a past workout: mark it done without starting a rest timer.
@@ -2086,20 +2089,9 @@ function openLiftSetSheet(o) {
         completeLiftSet(o, w, r, rir);
       }
     },
-    onClear: () => {
-      Object.assign(logged, { weight: null, reps: null, done: false, at: null });
-      delete logged.rir;
-      delete logged.skipped;
-      if (Number(entry.cutoffAt) >= index + 1) delete entry.cutoffAt;
-      save();
-      invalidateTm();
-      render();
-    },
-    onRemove: () => {
-      entry.sets.splice(index, 1);
-      save();
-      render();
-    }
+    onSkip: () => skipLiftSet(o),
+    onClear: () => clearLiftSet(o),
+    onRemove: () => deleteLiftSet(o)
   });
 }
 
@@ -2109,7 +2101,11 @@ function openSetCountPicker(week, dayIndex, liftId) {
   const base = setsFor(liftId);
   const items = [];
   for (let n = 2; n <= 8; n++) {
-    items.push({ value: n, label: `${n} sets`, sub: n === base ? 'Program default' : `${n - 1} normal + last set` });
+    // Set n becomes the last set. One already lifted as an ordinary set can't
+    // be: its few reps would be read as a failed last set and lower the max.
+    const taken = n < current && handled(entry.sets[n - 1]);
+    items.push({ value: n, label: `${n} sets`, disabled: taken,
+      sub: taken ? `Set ${n} is already logged as a normal set` : n === base ? 'Program default' : `${n - 1} normal + last set` });
   }
   pickerSheet(`${state.config.lifts[liftId].name} sets`, items, current, (n) => {
     entry.setCount = n === base ? null : n;
@@ -2207,9 +2203,13 @@ function freeSetList(week, it) {
     const r = s.reps ?? s.prevReps;
     const st = s.done ? 'done' : s.skipped ? 'skipped' : (!nextClaimed ? (nextClaimed = true, 'next') : null);
     const open = () => openFreeSetSheet(holder, i, label);
+    const id = `${week}-${activeDay}:${it.key}:${i}`;
     list.appendChild(setRow({
+      id,
+      gear: implement ? G.gearOf(holder.name, implement) : null,
+      onDelete: holder.sets.length > 1 ? () => deleteFreeSet(holder, i) : () => clearFreeSet(holder, i),
+      deleteLabel: holder.sets.length > 1 ? 'Delete' : 'Clear',
       label: `Set ${i + 1}${s.skipped ? ' · skipped' : ''}`,
-      onSkip: () => { s.skipped = true; save(); advanceWorkout(currentWeek(), activeDay); render(); },
       reps: { circle: s.done ? String(s.reps) : (r != null ? String(r) : '—'), text: r != null ? String(r) : '—' },
       weight: w != null ? loadText(w) : '—',
       sub: s.prevWeight != null || s.prevReps != null
@@ -2219,12 +2219,15 @@ function freeSetList(week, it) {
       loadFor: implement && Number(w) > 0 ? Number(w) : null,
       loadImplement: implement,
       loadTitle: label,
-      onEdit: open,
-      onTick: () => {
+      onOptions: open,
+      onTap: () => {
+        if (handled(s)) { countReps(id, s, `Set ${i + 1}`); return; }
         primeAudio();
+        counting = null;
         // Nothing to go on yet: ask rather than log an empty set.
         if (w == null || r == null) { open(); return; }
-        completeFreeSet(holder, i, w, r, label);
+        countGuard = Date.now() + COUNT_GUARD_MS;
+        completeFreeSet(holder, i, w, r, label, true);
       }
     }));
   });
@@ -2281,7 +2284,21 @@ function openAccessoryNameSheet(current, onPick) {
   });
 }
 
-function completeFreeSet(holder, i, weight, reps, label) {
+function deleteFreeSet(holder, i) {
+  holder.sets.splice(i, 1);
+  counting = null;
+  save();
+  render();
+}
+function clearFreeSet(holder, i) {
+  Object.assign(holder.sets[i], { weight: null, reps: null, done: false });
+  delete holder.sets[i].skipped;
+  counting = null;
+  save();
+  render();
+}
+
+function completeFreeSet(holder, i, weight, reps, label, tapped) {
   const s = holder.sets[i];
   s.weight = weight;
   s.reps = reps;
@@ -2292,7 +2309,7 @@ function completeFreeSet(holder, i, weight, reps, label) {
   if (!session.startedAt) session.startedAt = Date.now();
   startRest({ exerciseKind: 'accessory', setKind: 'normal', liftName: label, setNo: i + 1 });
   save();
-  advanceWorkout(currentWeek(), activeDay);
+  if (tapped) advanceSoon(); else advanceWorkout(currentWeek(), activeDay);
   render();
 }
 
@@ -2316,13 +2333,15 @@ function openFreeSetSheet(holder, i, label, review) {
     reps: s.reps ?? s.prevReps ?? null,
     targetReps: s.prevReps ?? null,
     done: s.done,
+    review,
     removable: holder.sets.length > 1,
     onLog: (w, r) => {
       if (s.done || review) { Object.assign(s, { weight: w, reps: r, done: true }); delete s.skipped; save(); render(); }
       else completeFreeSet(holder, i, w, r, label);
     },
-    onClear: () => { Object.assign(s, { weight: null, reps: null, done: false }); delete s.skipped; save(); render(); },
-    onRemove: () => { holder.sets.splice(i, 1); save(); render(); }
+    onSkip: () => { s.skipped = true; save(); advanceWorkout(currentWeek(), activeDay); render(); },
+    onClear: () => clearFreeSet(holder, i),
+    onRemove: () => deleteFreeSet(holder, i)
   });
 }
 
@@ -2449,11 +2468,12 @@ function openSetEditor(cfg) {
     });
     panel.appendChild(logBtn);
 
-    const hasValues = cfg.done || cfg.reps != null;
-    if (hasValues || cfg.removable) {
+    const canSkip = !cfg.done && !cfg.review;
+    if (cfg.done || canSkip || cfg.removable) {
       const row = el('div', 'btn-row');
-      if (hasValues) row.appendChild(btn('btn ghost', 'Clear set', () => { closeSheet(); cfg.onClear(); }));
-      if (cfg.removable) row.appendChild(btn('btn ghost danger', 'Remove set', () => { closeSheet(); cfg.onRemove(); }));
+      if (canSkip) row.appendChild(btn('btn ghost', 'Skip set', () => { closeSheet(); cfg.onSkip(); }));
+      if (cfg.done) row.appendChild(holdBtn('btn ghost', 'Clear set', () => { closeSheet(); cfg.onClear(); }));
+      if (cfg.removable) row.appendChild(holdBtn('btn ghost danger', 'Delete set', () => { closeSheet(); cfg.onRemove(); }));
       panel.appendChild(row);
     }
 
@@ -3313,7 +3333,12 @@ function workoutDetail(week, dayIndex, wkKey) {
           });
           b.innerHTML = inner;
           b.setAttribute('aria-label', `Edit ${ex.name} ${label.toLowerCase()}`);
-          sets.appendChild(b);
+          const o = plan && { entry: ex.entry, index: i, prescribed: plan.sets[i] || { kind: 'extra' }, liftId: ex.liftId, week };
+          const gone = o ? canDeleteLiftSet(o) : ex.sets.length > 1;
+          sets.appendChild(swipeable(b, {
+            label: gone ? 'Delete' : 'Clear',
+            act: () => (o ? (gone ? deleteLiftSet(o) : clearLiftSet(o)) : (gone ? deleteFreeSet(ex.holder, i) : clearFreeSet(ex.holder, i)))
+          }));
         } else {
           const r = el('div', `wk-set${x.done ? '' : ' undone'}`);
           r.innerHTML = inner;
@@ -4462,8 +4487,9 @@ function implementButton(liftId) {
     }, 'Sets the smallest jump this lift is rounded to, and the loading graphic on each set. '
       + 'Change the steps themselves under Bar and plates.');
   });
-  if (IMPLEMENT_GLYPH[current]) {
-    b.insertAdjacentHTML('afterbegin', `<svg class="impl-glyph" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${IMPLEMENT_GLYPH[current]}</svg>`);
+  const drawing = G.glyph(G.gearOf(state.config.lifts[liftId]?.name, current));
+  if (drawing) {
+    b.insertAdjacentHTML('afterbegin', drawing.replace('class="glyph"', 'class="impl-glyph" aria-hidden="true"'));
   }
   b.setAttribute('aria-label', `${lift.name}: loaded with ${E.IMPLEMENT_LABELS[current]}. Change`);
   return b;
@@ -4603,7 +4629,7 @@ function arrangeCard(title) {
       const chev = el('span', 'list-chev');
       chev.innerHTML = ICONS.next;
       row.appendChild(chev);
-      group.appendChild(row);
+      group.appendChild(swipeable(row, { label: 'Delete', name: `${a.name} from the plan`, act: () => { x.accessories.splice(j, 1); save(); render(); } }));
     });
     if (x.accessories.length >= E.ACCESSORY_SLOTS_PER_DAY) {
       group.appendChild(el('div', 'plan-add full', `${E.ACCESSORY_SLOTS_PER_DAY} of ${E.ACCESSORY_SLOTS_PER_DAY} accessories: the SBS sheet's rows for a day are full`));
@@ -4811,6 +4837,164 @@ function toast(text, ms = 1800) {
   setTimeout(() => t.remove(), ms + 500);
 }
 
+/** Say what happened, with a way back for a few seconds. */
+function undoToast(text, undo) {
+  document.querySelector('.toast')?.remove();
+  const t = el('div', 'toast undo');
+  t.setAttribute('role', 'status');
+  t.appendChild(el('span', null, text));
+  const gone = setTimeout(() => t.remove(), 4000);
+  t.appendChild(btn(null, 'Undo', () => { clearTimeout(gone); t.remove(); undo(); }));
+  document.body.appendChild(t);
+}
+
+/** Spoken by a screen reader, not shown. */
+let live = null;
+function say(text) {
+  if (!live) {
+    live = el('div', 'sr-only');
+    live.setAttribute('role', 'status');
+    document.body.appendChild(live);
+  }
+  live.textContent = text;
+}
+
+const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- Gestures: hold, swipe, hold to delete ------------------------ */
+
+const PRESS_MS = 450;
+const HOLD_MS = 800;
+
+/** Hold anywhere on a row (or right-click it) for its options. */
+function onHold(row, act) {
+  let timer = null, x = 0, y = 0, held = false;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  row.addEventListener('pointerdown', (ev) => {
+    held = false;
+    if (ev.button) return;
+    x = ev.clientX; y = ev.clientY;
+    stop();
+    timer = setTimeout(() => { timer = null; held = true; act(); }, PRESS_MS);
+  });
+  row.addEventListener('pointermove', (ev) => { if (timer && Math.hypot(ev.clientX - x, ev.clientY - y) > 8) stop(); });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) row.addEventListener(t, stop);
+  row.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    if (!held && !timer) { stop(); act(); }
+  });
+  // The release after a hold is not also a tap.
+  row.addEventListener('click', (ev) => { if (held) { held = false; ev.stopPropagation(); ev.preventDefault(); } }, true);
+}
+
+/** A button that acts when held until it fills, or on a second press within 3 s. */
+function holdBtn(cls, label, act) {
+  const b = btn(`${cls} hold`, null, null);
+  const idle = `Hold to ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+  const fill = el('i');
+  const text = el('span', null, idle);
+  b.append(fill, text);
+  let timer = null, anim = null, armed = null, started = 0, swallow = false;
+  const go = () => { clearTimeout(timer); clearTimeout(armed); timer = null; act(); };
+  const stop = () => {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+    if (Date.now() - started > 250) { swallow = true; text.textContent = 'Keep holding'; }
+    if (anim) { anim.updatePlaybackRate(-3); anim.play(); }
+  };
+  b.addEventListener('pointerdown', (ev) => {
+    if (ev.button) return;
+    swallow = false;
+    started = Date.now();
+    timer = setTimeout(() => { swallow = true; go(); }, HOLD_MS);
+    if (!calm()) anim = fill.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: HOLD_MS, fill: 'both' });
+  });
+  for (const t of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(t, stop);
+  b.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  b.addEventListener('click', () => {
+    if (swallow) { swallow = false; return; }
+    if (armed) { go(); return; }
+    text.textContent = 'Tap again';
+    say(`Press again to ${label.toLowerCase()}`);
+    b.classList.add('armed');
+    armed = setTimeout(() => { armed = null; b.classList.remove('armed'); text.textContent = idle; }, 3000);
+  });
+  return b;
+}
+
+/**
+ * Swipe a row left to uncover its delete button, which then has to be held.
+ * The button stays out of reach of the keyboard while covered: the row's own
+ * options sheet offers the same thing.
+ */
+const SWIPE_W = 116;
+let closeSwipe = null;
+function swipeable(row, { label, name, act, handle = row }) {
+  const wrap = el('div', 'swipe');
+  const del = holdBtn('swipe-del', label, act);
+  if (name) del.setAttribute('aria-label', `${label} ${name}: hold, or press twice`);
+  del.inert = true;
+  wrap.append(del, row);
+  handle.classList.add('swipe-handle');
+  let x = 0, y = 0, base = 0, dx = 0, mode = null, swallow = false;
+  const place = (v) => { row.style.transform = v ? `translateX(${v}px)` : ''; };
+  const settle = (open) => {
+    row.style.transition = '';
+    place(open ? -SWIPE_W : 0);
+    del.inert = !open;
+    wrap.classList.toggle('open', open);
+    if (open) closeSwipe = () => settle(false);
+    else if (wrap.contains(document.activeElement) && document.activeElement === del) del.blur();
+  };
+  handle.addEventListener('pointerdown', (ev) => {
+    if (ev.button || document.body.classList.contains('dragging')) return;
+    swallow = false;
+    x = ev.clientX; y = ev.clientY;
+    base = wrap.classList.contains('open') ? -SWIPE_W : 0;
+    dx = 0;
+    mode = 'maybe';
+  });
+  handle.addEventListener('pointermove', (ev) => {
+    if (!mode || document.body.classList.contains('dragging')) return;
+    const mx = ev.clientX - x, my = ev.clientY - y;
+    if (mode === 'maybe') {
+      if (Math.abs(my) > 10 && Math.abs(my) > Math.abs(mx)) { mode = null; return; }
+      if (Math.abs(mx) < 10) return;
+      if (!base && mx > 0) { mode = null; return; }
+      mode = 'swipe';
+      if (!base) closeSwipe?.();
+      wrap.classList.add('moving');
+      try { handle.setPointerCapture(ev.pointerId); } catch { /* synthetic event */ }
+    }
+    dx = Math.max(-SWIPE_W - 24, Math.min(0, base + mx));
+    row.style.transition = 'none';
+    place(dx);
+  });
+  const end = (ev) => {
+    if (mode === 'swipe') {
+      swallow = true;
+      wrap.classList.remove('moving');
+      settle(ev.type === 'pointerup' && (base ? dx < -SWIPE_W * 0.75 : dx < -SWIPE_W * 0.35));
+    }
+    mode = null;
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  // The release after a swipe is not a tap, and a tap on an open row closes it.
+  row.addEventListener('click', (ev) => {
+    if (!swallow && !wrap.classList.contains('open')) return;
+    if (!swallow) settle(false);
+    swallow = false;
+    ev.stopPropagation();
+    ev.preventDefault();
+  }, true);
+  return wrap;
+}
+document.addEventListener('pointerdown', (ev) => {
+  if (closeSwipe && !ev.target.closest('.swipe.open')) { closeSwipe(); closeSwipe = null; }
+}, true);
+
 /** Muscles come from the exercise itself: known names, else the one group chosen for a custom exercise. */
 function accessoryMuscles(a) {
   const known = guessMuscles(a.name);
@@ -4896,7 +5080,7 @@ function openPlanAccessorySheet(dayIndex, index) {
     go.style.marginTop = '14px';
     panel.appendChild(go);
     if (editing) {
-      panel.appendChild(btn('btn ghost block danger', 'Remove from the plan', () => {
+      panel.appendChild(holdBtn('btn ghost block danger', 'Remove from the plan', () => {
         list.splice(index, 1); save(); closeSheet(); render();
       }));
     }
@@ -5554,17 +5738,14 @@ function renderRestBar(verdict) {
   const remaining = Math.max(0, v.targetSec - elapsed);
 
   const clock = $('#rest-clock');
-  const over = elapsed - v.targetSec;
-  // Past the target the clock counts up, so you can see how long you've sat.
-  clock.textContent = v.ready ? (over >= 5 ? `+${H.formatSec(Math.floor(over))}` : 'Go') : H.formatSec(Math.ceil(remaining));
-  bar.classList.toggle('ready', !!v.ready);
+  clock.textContent = H.formatSec(Math.ceil(remaining));
 
   $('#rest-label').textContent = rest.context
     ? `${rest.context.liftName} · set ${rest.context.setNo}`
     : 'Rest';
   $('#rest-reason').textContent = v.reason;
 
-  const pct = v.ready ? 1 : Math.min(1, elapsed / Math.max(1, v.targetSec));
+  const pct = Math.min(1, elapsed / Math.max(1, v.targetSec));
   $('#rest-progress').style.setProperty('--p', String(pct));
 
   const mode = $('#rest-mode');
@@ -5576,13 +5757,11 @@ function renderRestBar(verdict) {
 function wireRestBar() {
   $('#rest-minus').onclick = () => {
     rest.manualTarget = Math.max(15, (rest.manualTarget || restVerdict().targetSec) - 15);
-    rest.announced = false;
     keepRest();
     renderRestBar();
   };
   $('#rest-plus').onclick = () => {
     rest.manualTarget = (rest.manualTarget || restVerdict().targetSec) + 15;
-    rest.announced = false;
     keepRest();
     renderRestBar();
   };
@@ -5695,7 +5874,8 @@ function openConfirmSheet(title, message, onConfirm, confirmLabel = 'Confirm') {
     panel.appendChild(el('div', 'sheet-lead', message));
     const row = el('div', 'btn-row');
     row.appendChild(btn('btn ghost', 'Cancel', closeSheet));
-    row.appendChild(btn('btn danger', confirmLabel, () => { closeSheet(); onConfirm(); }));
+    const act = () => { closeSheet(); onConfirm(); };
+    row.appendChild(/^(Remove|Reset)$/.test(confirmLabel) ? holdBtn('btn danger', confirmLabel, act) : btn('btn danger', confirmLabel, act));
     panel.appendChild(row);
   });
 }
@@ -5783,7 +5963,7 @@ function openRestoreSheet() {
 function openLoadSheet(weight, implement, liftName) {
   if (implement === 'dumbbell') return openDumbbellSheet(weight, liftName);
   if (implement === 'machine' || implement === 'cable') return openStackSheet(weight, liftName);
-  return openPlateSheet(weight, liftName);
+  return openPlateSheet(weight, liftName, G.gearOf(liftName, implement));
 }
 
 /* Dumbbells: the number is per hand, so the only thing to check is that the
@@ -5794,7 +5974,9 @@ function openDumbbellSheet(weight, liftName) {
     const plan = E.dumbbellPlan(weight, step);
     panel.appendChild(el('div', 'sheet-lead', `${fmtWeight(weight)} in each hand.`));
     const box = el('div', 'db-sheet');
-    box.appendChild(dumbbellGraphic(weight));
+    const pic = el('div', 'barbell');
+    pic.innerHTML = G.rowPicture('dumbbell', weight, state.profile);
+    box.appendChild(pic);
     const num = el('div', 'db-num');
     num.innerHTML = `<b>${fmtNum(weight)}</b><span>${esc(state.profile.units)} per hand</span>`;
     box.appendChild(num);
@@ -5840,19 +6022,19 @@ function openStackSheet(weight, liftName) {
   });
 }
 
-function openPlateSheet(weight, liftName) {
+function openPlateSheet(weight, liftName, gear) {
   openSheet(`Plates · ${liftName}`, (panel) => {
-    const result = E.platesFor(weight, state.profile.barWeight, state.profile.plates);
-    panel.appendChild(el('div', 'sheet-lead', `${fmtWeight(weight)} total on a ${fmtWeight(state.profile.barWeight)} bar. Per side:`));
+    const result = G.platesOn(gear, weight, state.profile);
+    panel.appendChild(el('div', 'sheet-lead', gear === 'tbar'
+      ? `${fmtWeight(weight)} on the loaded end, bar not counted:`
+      : `${fmtWeight(weight)} total on a ${fmtWeight(state.profile.barWeight)} bar. Per side:`));
     const box = el('div', 'plates');
     if (!result.plates.length) box.appendChild(el('div', 'card-note', 'Bar only.'));
     for (const p of result.plates) {
       const plate = el('span', 'plate', fmtNum(p));
       plate.style.setProperty('--h', `${Math.max(34, Math.min(96, 30 + p * 2.6))}px`);
-      const [fill] = plateStyle(p);
-      plate.style.background = fill;
-      // Dark numbers on the light plates, light on the dark ones.
-      plate.style.color = ['#ececec', '#f5c451', '#b8b8bc', '#45c486'].includes(fill) ? 'var(--on-white)' : '#fff';
+      plate.style.background = G.plate(p, state.profile)[0];
+      plate.style.color = G.plateInk(p, state.profile);
       box.appendChild(plate);
     }
     panel.appendChild(box);
@@ -6073,6 +6255,7 @@ async function boot() {
   const failures = E.selfTest();
   if (failures.length) console.warn('Engine self-test reported problems; see above.');
 
+  G.installDefs();
   wireRestBar();
   $('#sheet').addEventListener('click', (ev) => {
     if (ev.target.id === 'sheet') closeSheet();

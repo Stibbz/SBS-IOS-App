@@ -118,7 +118,7 @@ the heart icon sheet, as a rough readiness check before you start.
 | Day templates, 2×–6× | the `2x`–`6x` sheets |
 | Deload handling, weeks 7/14/21 | hard-coded in those sheets; no rep out, no TM change |
 
-`engine.js` ships a `selfTest()` that asserts 48 values against known cells of the
+`engine.js` ships a `selfTest()` that asserts 241 values against known cells of the
 workbook — every week-1 working weight on the 3× sheet, the full 21-week intensity
 schedule, both rep tables, the adjustment table, and the worked single-@8 example from
 the instructions. It runs on every launch and logs to the console only if something
@@ -151,6 +151,8 @@ the workbook's behaviour exactly.
 | `hrm.js` | Web Bluetooth, HR parsing, RMSSD, rest policy |
 | `sync.js` | IndexedDB cache, outbox and sync with the server |
 | `app.js` | State, rendering, rest timer |
+| `gear.js` | Drawings of what each exercise is loaded with: avatars, set rows, Home |
+| `ux.js`, `ux.css` | Navigation, pinned log button, desktop layout, search, motion |
 | `styles.css` | Dark, large-target, one-handed layout |
 | `sw.js` | Offline cache. **Bump `CACHE` when you change a file.** |
 | `manifest.webmanifest` | Home-screen install |
