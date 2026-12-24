@@ -12,7 +12,8 @@
 // v5 the redesign; v6 the bundled font; v8 people; v11 the "Update" prompt;
 // v43 per-implement loading (dumbbell and stack graphics).
 // v44 implement drawings in avatars; accessories draw their loading.
-const CACHE = 'sbs-hypertrophy-v44';
+// v45 the new design trial (ux.js, ux.css).
+const CACHE = 'sbs-hypertrophy-v45';
 const SHELL = [
   './',
   './index.html',
@@ -21,6 +22,8 @@ const SHELL = [
   './hrm.js',
   './sync.js',
   './app.js',
+  './ux.css',
+  './ux.js',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',

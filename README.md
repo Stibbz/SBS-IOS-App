@@ -132,6 +132,7 @@ For a UI check on synthetic data (needs Playwright with Chromium; CI does not ru
 ```powershell
 node SBS-PWA/demo/build-artifact.js > demo.html
 node tests/ui-smoke.js demo.html
+node tests/ux-trial.js demo.html   # the new design trial
 ```
 
 For the iPhone, see [SBS-PWA/README.md](SBS-PWA/README.md). In short: load it from the

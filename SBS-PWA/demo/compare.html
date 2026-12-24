@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SBS app: current and new design</title>
+<meta name="claude:search" content="A side-by-side preview of a dark workout logging app in its current design and a proposed new one. Switch between phone and desktop, old and new, and turn each of ten design changes on or off. Below the preview: what a design-rules check found, what was left out and why. A design review or before/after comparison with sample training data.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..800&display=swap">
+<!-- Built with: node SBS-PWA/demo/build-artifact.js --embed > app.html, served beside this file. -->
+<style>
+:root { color-scheme: dark; --bg: #232b29; --panel: #1a201f; --raise: #34403c; --ink: #f1f4f1; --dim: #bcc6c1; --oak: #e8b878; --on-oak: #24190b; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "DM Sans", system-ui, sans-serif; overflow-x: clip; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.4rem); line-height: 1.1; letter-spacing: -0.02em; font-weight: 750; }
+h2 { font-size: 1.4rem; line-height: 1.2; letter-spacing: -0.01em; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.page { max-width: 1440px; margin: 0 auto; padding: 24px 16px 48px; }
+.preview { min-width: 0; }
+header { display: grid; gap: 8px; margin-bottom: 24px; }
+header p { color: var(--dim); max-width: 68ch; }
+.tool { display: grid; gap: 24px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 16px; }
+.seg { display: inline-flex; background: var(--panel); border-radius: 24px; padding: 4px; }
+.seg button { min-height: 44px; padding: 0 16px; border-radius: 20px; font-weight: 600; font-size: .95rem; color: var(--dim); white-space: nowrap; }
+.seg button[aria-pressed=true] { background: var(--ink); color: #1a201f; }
+.pages { display: flex; gap: 4px; overflow-x: auto; margin: 0 -16px 16px; padding: 4px 16px; scrollbar-width: none; }
+.pages button { flex: none; min-height: 44px; padding: 0 14px; border-radius: 22px; color: var(--dim); font-weight: 600; font-size: .95rem; }
+.pages button:hover { background: var(--panel); }
+.stage { display: flex; justify-content: center; gap: 24px; flex-wrap: nowrap; }
+.shot { display: grid; gap: 8px; justify-items: center; }
+.shot[hidden] { display: none; }
+.shot p { font-weight: 600; font-size: .95rem; color: var(--dim); }
+.glass { overflow: hidden; border-radius: 28px; background: #121214; box-shadow: 0 0 0 8px #0e1211, 0 24px 60px rgba(0,0,0,.35); }
+.glass.wide { border-radius: 12px; }
+iframe { display: block; border: 0; transform-origin: 0 0; background: #121214; }
+.changes { display: grid; align-content: start; }
+.changes > h2 { margin-bottom: 8px; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding: 16px 0; border-top: 1px solid #3a4642; align-items: start; }
+.row h3 { font-size: 1.02rem; font-weight: 700; }
+.row p { font-size: .93rem; color: var(--dim); }
+.row p b { color: var(--ink); font-weight: 600; }
+.row .seg button { min-height: 40px; }
+.alt { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; font-size: .93rem; color: var(--dim); }
+.show { color: var(--oak); font-weight: 600; font-size: .93rem; min-height: 44px; padding: 0; justify-self: start; }
+.sw { width: 52px; height: 32px; border-radius: 16px; background: #46534e; position: relative; margin-top: 2px; }
+.sw::before { content: ""; position: absolute; inset: -6px; }
+.sw::after { content: ""; position: absolute; left: 4px; top: 4px; width: 24px; height: 24px; border-radius: 50%; background: var(--bg); transition: transform .2s; }
+.sw[aria-checked=true] { background: var(--ink); }
+.sw[aria-checked=true]::after { transform: translateX(20px); }
+.sw:disabled { opacity: .45; cursor: default; }
+.notes { display: grid; gap: 32px 48px; margin-top: 48px; padding-top: 32px; border-top: 1px solid #3a4642; }
+.notes section { display: grid; gap: 12px; align-content: start; }
+.notes ul { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+.notes li { max-width: 68ch; }
+.notes li b { font-weight: 650; }
+@media (min-width: 1000px) {
+  .page { padding: 32px 32px 64px; }
+  .tool { grid-template-columns: minmax(0, 1fr) 400px; gap: 40px; }
+  .preview { position: sticky; top: 16px; align-self: start; }
+  .notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) { .stage { gap: 12px; } .bar .seg { flex: 1 1 100%; } .bar .seg button { flex: 1; padding: 0 8px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>SBS app: current and new design</h1>
+    <p>A training log for you and the people on your server, used between sets on a phone. Mood: steady, solid, calm. Main action: log a set. The previews are the real app with made-up training data, so tap around freely.</p>
+  </header>
+
+  <div class="tool">
+    <div class="preview">
+      <div class="bar">
+        <div class="seg" id="design" role="group" aria-label="Design"></div>
+        <div class="seg" id="screen" role="group" aria-label="Screen"></div>
+      </div>
+      <div class="pages" id="pages" role="group" aria-label="Open a page"></div>
+      <div class="stage" id="stage">
+        <div class="shot" id="shot-old"><p>Current</p><div class="glass"><iframe title="Current design" src="app.html" sandbox="allow-scripts"></iframe></div></div>
+        <div class="shot" id="shot-new"><p>New</p><div class="glass"><iframe title="New design" src="app.html" sandbox="allow-scripts"></iframe></div></div>
+      </div>
+    </div>
+    <section class="changes" aria-label="Changes"><h2>Ten changes, each with its own switch</h2><div id="rows"></div></section>
+  </div>
+
+  <div class="notes">
+    <section>
+      <h2>Already in line with your rules</h2>
+      <ul>
+        <li>Phone first, big round tick targets, number pickers in place of typing.</li>
+        <li>Logging works offline and shows on screen at once.</li>
+        <li>Every nested page has a back arrow, and reduced motion is respected.</li>
+        <li>One bundled typeface, no trackers or outside requests.</li>
+      </ul>
+    </section>
+    <section>
+      <h2>Left out on purpose</h2>
+      <ul>
+        <li><b>Selling, reviews and contact rules:</b> nothing is sold here.</li>
+        <li><b>Skeleton screens and preloading:</b> pages draw from the phone's own copy. Only "Earlier versions" waits for the server.</li>
+        <li><b>Items flying to where they are stored:</b> it would play 20 times a workout. The exercise's line above the log button fills instead.</li>
+        <li><b>Light along card edges, fade-up on scroll:</b> decoration that says nothing about your training.</li>
+        <li><b>Buttons as progress bars:</b> saving is instant, so there is no progress to show.</li>
+        <li><b>Recently viewed:</b> recent workouts and recent exercise names already do this.</li>
+      </ul>
+    </section>
+    <section>
+      <h2>Bugs found in the current design</h2>
+      <ul id="bugs">
+        <li>Settings: the program name spills out of its box. Fixed in the new design.</li>
+        <li>Progress: no change can show as "-0.0%" with a red bar. Fixed in the new design.</li>
+        <li>Keyboard: Tab reaches buttons inside a closed sheet. Fixed in the new design.</li>
+        <li>Machine lifts such as Leg Press say "47.5 kg / side" on each set, although they use a pin. Not fixed: it is in both designs.</li>
+      </ul>
+    </section>
+    <section>
+      <h2>Placeholders</h2>
+      <ul>
+        <li>All weights, dates and workouts in the previews are made up.</li>
+        <li>"Steady, solid, calm" is a suggested mood, since yours was left blank.</li>
+        <li>The wordmark in the desktop menu is plain text. There is no logo yet.</li>
+      </ul>
+    </section>
+  </div>
+</div>
+
+<script>
+{
+  const CHANGES = [
+    ['look', 'Rack steel and oak', 'white, blue and yellow buttons, neon lift colours, small capitals everywhere.', 'one accent, kept for things you press. Lift colours follow competition plates. Sentence case, even spacing.', 'home',
+      ['accent', [['oak', 'Oak (my pick)'], ['chalk', 'Chalk']], 'Oak stands apart from the white text, so the button is the first thing you see. Chalk is closer to today.']],
+    ['hero', 'Your first lift, loaded', 'a title that says "Home", and two equal white buttons.', 'the day as the title, a drawing of the real plates, dumbbell or pin to load first, and one main button.', 'home'],
+    ['dock', 'Pinned log button', 'the tick scrolls away and sits at the far left.', 'the next set stays under your thumb. A double tap cannot log two sets. The menu makes room for it during a workout.', 'workout'],
+    ['back', 'Back means back', 'back always landed at the top, a lift opened from Home went back to Progress, and a refresh lost your place.', 'same page, same scroll position. The phone\'s own back swipe works too. (The swipe and refresh only work in the real app, not in this preview.)', 'lift'],
+    ['desktop', 'Desktop layout', 'a phone column with a phone menu stretched across the screen.', 'side menu, columns, dialogs and hover states. Switch to Desktop to see it.', 'home'],
+    ['find', 'Find a workout', 'one long list with no search.', 'search by exercise with typos allowed, counts, and a filter you can remove. Try "bnech".', 'history'],
+    ['hold', 'Safer deletes', '"Clear set" and "Remove set" act on one stray tap.', 'hold until it fills, or tap twice. Letting go drains it back.', 'workout',
+      ['del', [['hold', 'Hold (my pick)'], ['undo', 'Undo']], 'Hold stops the mistake before it happens. Undo is faster but gives you six seconds to notice.']],
+    ['motion', 'Motion that explains', 'pages and sections swap with a hard cut, and the sheet\'s grab handle cannot be dragged.', 'a chart grows into its page and back, cards glide when one opens, sheets drag down, the tab line slides.', 'progress'],
+    ['forms', 'Kinder forms', 'notes save only when you leave the field, and adding a nameless exercise does nothing.', 'notes save while you type, names suggest a fix for typos, and an empty name says what is missing.', 'workout'],
+    ['access', 'Easier to read and tap', 'buttons down to 32 px, faded text below readable contrast, "TM", and the keyboard lost its place after every tap.', '44 px targets, readable grey, "training max" in full, a name under the play button, and full keyboard use.', 'workout']
+  ];
+  const PAGES = [['home', 'Home'], ['workout', 'Workout'], ['lift', 'Lift'], ['history', 'Workouts'], ['program', 'Program'], ['progress', 'Progress'], ['settings', 'Settings']];
+  const $ = (id) => document.getElementById(id);
+  const small = matchMedia('(max-width: 720px)');
+  const column = matchMedia('(min-width: 1000px)');
+  const s = { design: small.matches ? 'new' : 'both', screen: 'phone', off: [], accent: 'oak', del: 'hold' };
+  const frames = { old: $('shot-old').querySelector('iframe'), new: $('shot-new').querySelector('iframe') };
+
+  const send = (which, msg) => frames[which].contentWindow.postMessage(msg, '*');
+  const ux = () => send('new', { ux: { on: true, off: s.off, accent: s.accent, del: s.del } });
+  const go = (page) => { send('old', { go: page }); send('new', { go: page }); };
+
+  addEventListener('message', (ev) => {
+    if (!ev.data || !ev.data.sbsReady) return;
+    if (ev.source === frames.new.contentWindow) ux();
+  });
+
+  function seg(host, options, key, after) {
+    for (const [value, label] of options) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = `${key}-${value}`;
+      b.textContent = label;
+      b.onclick = () => { s[key] = value; paint(); after(); };
+      b.dataset.key = key;
+      b.dataset.value = value;
+      host.appendChild(b);
+    }
+  }
+  seg($('design'), [['old', 'Current'], ['new', 'New'], ['both', 'Side by side']], 'design', layout);
+  seg($('screen'), [['phone', 'Phone'], ['desktop', 'Desktop']], 'screen', layout);
+  for (const [id, label] of PAGES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.onclick = () => go(id);
+    $('pages').appendChild(b);
+  }
+
+  for (const [id, name, was, now, page, alt] of CHANGES) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const text = document.createElement('div');
+    text.innerHTML = `<h3 id="n-${id}">${name}</h3><p><b>Was:</b> ${was}</p><p><b>Now:</b> ${now}</p>`;
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'sw';
+    sw.id = `sw-${id}`;
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-labelledby', `n-${id}`);
+    sw.onclick = () => { s.off = s.off.includes(id) ? s.off.filter((x) => x !== id) : s.off.concat(id); if (s.design === 'old') { s.design = 'new'; layout(); } paint(); ux(); };
+    row.append(text, sw);
+    if (alt) {
+      const box = document.createElement('div');
+      box.className = 'alt';
+      const g = document.createElement('div');
+      g.className = 'seg';
+      g.setAttribute('role', 'group');
+      g.setAttribute('aria-label', `${name}: two options`);
+      seg(g, alt[1], alt[0], ux);
+      const why = document.createElement('span');
+      why.textContent = alt[2];
+      box.append(g, why);
+      row.appendChild(box);
+    }
+    const show = document.createElement('button');
+    show.type = 'button';
+    show.className = 'show';
+    show.textContent = `Show me on ${PAGES.find((p) => p[0] === page)[1]}`;
+    show.onclick = () => {
+      if (id === 'desktop') s.screen = 'desktop';
+      if (s.design === 'old') s.design = 'new';
+      paint(); layout(); go(page);
+      $('stage').scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    };
+    row.appendChild(show);
+    $('rows').appendChild(row);
+  }
+
+  function paint() {
+    for (const b of document.querySelectorAll('[data-key]')) b.setAttribute('aria-pressed', String(s[b.dataset.key] === b.dataset.value));
+    for (const [id] of CHANGES) $(`sw-${id}`).setAttribute('aria-checked', String(!s.off.includes(id)));
+  }
+
+  function layout() {
+    const both = s.design === 'both';
+    $('shot-old').hidden = s.design === 'new';
+    $('shot-new').hidden = s.design === 'old';
+    const wide = s.screen === 'desktop';
+    // Two desktops side by side are too small to read, so they stack.
+    $('stage').style.flexDirection = both && wide ? 'column' : 'row';
+    const room = $('stage').clientWidth;
+    const per = both && !wide ? (room - (small.matches ? 12 : 24)) / 2 : room;
+    for (const f of Object.values(frames)) {
+      let w = wide ? 1280 : 390;
+      const h = wide ? 800 : 780;
+      const avail = per - 16;
+      if (!wide && !both) w = Math.min(w, avail);
+      // On a wide window the preview stays in view while you flip switches.
+      const tall = column.matches && !(both && wide) ? Math.max(480, innerHeight - 200) / h : 1;
+      const k = Math.min(1, avail / w, tall);
+      f.style.width = `${w}px`;
+      f.style.height = `${h}px`;
+      f.style.transform = `scale(${k})`;
+      f.parentNode.style.width = `${w * k}px`;
+      f.parentNode.style.height = `${h * k}px`;
+      f.parentNode.classList.toggle('wide', wide);
+    }
+  }
+  paint();
+  layout();
+  ux();   // the frame may have loaded, and said so, before this script ran
+  addEventListener('resize', layout);
+}
+</script>
+</body>
+</html>
