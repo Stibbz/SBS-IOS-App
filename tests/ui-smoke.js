@@ -30,6 +30,13 @@ const ok = (cond, label) => {
   await page.goto(`file://${file}`);
   await page.waitForTimeout(500);
   const text = (sel) => page.textContent(sel);
+  /** What Home says is next: "Day 2 · Week 6", or the cycle card's own title. */
+  const nextUp = () => page.evaluate(() => {
+    const card = document.querySelector('.next-title');
+    if (card) return card.textContent;
+    const week = document.querySelector('.page-sub').textContent.match(/week (\d+)/);
+    return `${document.querySelector('h1').textContent} · Week ${week[1]}`;
+  });
   const home = () => page.evaluate(() => { view = 'home'; render(); });
 
   // Fill weeks 1..upto: every set at its prescription, last sets one over target.
@@ -56,7 +63,7 @@ const ok = (cond, label) => {
   });
 
   // Demo state: five weeks and Day 1 of week 6 done.
-  ok((await text('.next-title')) === 'Day 2 · Week 6', 'Home shows the next workout');
+  ok((await nextUp()) === 'Day 2 · Week 6', 'Home shows the next workout');
 
   await page.click('text=Start workout');
   ok((await text('.ex-card.open .ex-card-head b')) === 'Bench Press', 'Start opens the first exercise on the workout page');
@@ -64,8 +71,8 @@ const ok = (cond, label) => {
   ok(await page.locator('.ex-card.open .set.is-warmup.is-next').count() === 1, 'Warm-up comes before set 1');
   await page.click('.ex-card.open .link-btn:text("Skip warm-up")');
   for (const n of [1, 2, 3]) await page.click(`.ex-card.open button[aria-label="Log set ${n}"]`);
-  await page.click('.ex-card.open button[aria-label="Set 1 done, tap to edit"]');
-  ok(await page.locator('.sheet.open').count() === 1, 'A logged set opens the editor instead of undoing');
+  await page.locator('.ex-card.open .set-body').first().press('Enter');
+  ok(await page.locator('.sheet.open').count() === 1, 'A set\'s text opens its options');
   await page.click('.sheet button[aria-label="Close"]');
   await page.waitForTimeout(300);
   await page.click('.ex-card.open button[aria-label="Log last set"]');
@@ -87,19 +94,19 @@ const ok = (cond, label) => {
   // Deload week next
   await page.evaluate(() => fillWeeks(6));
   await home();
-  ok((await text('.next-title')) === 'Day 1 · Week 7', 'Deload week comes next after week 6');
+  ok((await nextUp()) === 'Day 1 · Week 7', 'Deload week comes next after week 6');
   ok((await page.textContent('.next-card')).includes('Deload'), 'Next card flags the deload');
 
   // A missed week does not hold the cycle back
   await page.evaluate(() => fillWeeks(10, [9]));
   await home();
-  ok((await text('.next-title')) === 'Day 1 · Week 11', 'Skipped week 9 does not block week 11');
-  ok(/^(TODAY|TOMORROW|IN \d+ DAYS)$/.test(await page.textContent('.next-card .tag')), 'Next date is today or later');
+  ok((await nextUp()) === 'Day 1 · Week 11', 'Skipped week 9 does not block week 11');
+  ok(/^(Today|Tomorrow|In \d+ days),/.test(await page.textContent('.page-sub')), 'Next date is today or later');
 
   // End of the cycle
   await page.evaluate(() => fillWeeks(21));
   await home();
-  ok((await text('.next-title')) === 'Cycle 1 done', 'Cycle complete after week 21');
+  ok((await nextUp()) === 'Cycle 1 done', 'Cycle complete after week 21');
   await page.evaluate(() => { openSummary(21, 2); });
   ok((await text('h1')) === 'Workout complete', 'Week 21 summary renders');
   await page.evaluate(() => { view = 'lift'; activeLift = 'bench'; render(); });
@@ -120,7 +127,7 @@ const ok = (cond, label) => {
   await page.evaluate(() => { openReview(null); });
   await page.click('text=/^Start cycle 2$/');
   await page.click('.sheet button:has-text("Start cycle 2")');
-  ok((await text('.next-title')) === 'Day 1 · Week 1', 'Cycle 2 starts at week 1');
+  ok((await nextUp()) === 'Day 1 · Week 1', 'Cycle 2 starts at week 1');
   ok(Math.abs(await page.evaluate(() => state.config.lifts.squat.startTm) - endTm) < 0.01, 'Cycle 2 starts from the final training max');
   ok(await page.evaluate((n) => Object.keys(state.sessions).length === n && state.cycles.length === 1, kept), 'Cycle 1 sessions and review kept');
   await page.evaluate(() => { state.cycle.number = 1; state.cycles = []; invalidateTm(); });
@@ -149,7 +156,7 @@ const ok = (cond, label) => {
   // Nothing logged
   await page.evaluate(() => { state.sessions = {}; invalidateTm(); });
   await home();
-  ok((await text('.next-title')) === 'Day 1 · Week 1', 'Empty log starts at week 1');
+  ok((await nextUp()) === 'Day 1 · Week 1', 'Empty log starts at week 1');
   await page.evaluate(() => { view = 'progress'; render(); });
   ok(await page.locator('.insight').count() > 0, 'Progress renders with no data');
 
@@ -293,14 +300,13 @@ const ok = (cond, label) => {
     window.__skip = r;
     return r.hypHard === 95 && r.hypTime === 100 && r.rirHard === 98 && r.rirTime === 100 && r.novHard === '3x8@40';
   }), 'Skip: too hard -5% (rep out) / -2% (RIR, 1 set short) / Novice repeats; out of time holds');
-  // The set due now has a Skip button; skipping a lift's set asks why
+  // The options of the set due now offer Skip; skipping a lift's set asks why
   await page.evaluate(() => { const n = nextWorkout(); goToDay(n.week, n.dayIndex); });
   await page.evaluate(() => { const it = nextItem(dayItems(currentWeek(), activeDay)); if (it) openItem(it.key); });
   if (await page.locator('text=Skip warm-up').count()) await page.locator('text=Skip warm-up').first().click();
-  const skipBtn = page.locator('.set-skip').first();
-  ok(await skipBtn.count() === 1, 'The due set offers Skip');
-  if (await skipBtn.count()) {
-    for (let i = 0; i < 8 && !(await page.locator('.sheet .reason-btn').count()); i++) await page.locator('.set-skip').first().click();
+  const skipDue = async () => { await page.locator('.set.is-next .set-body').press('Enter'); await page.click('.sheet .btn:text("Skip set")'); };
+  for (let i = 0; i < 8 && !(await page.locator('.sheet .reason-btn').count()); i++) await skipDue();
+  {
     ok(await page.locator('.sheet .reason-btn').count() === 2, 'Skipping through a program lift asks: too hard or out of time');
     await page.locator('.sheet .reason-btn').nth(1).click();
     await page.evaluate(() => { view = 'home'; render(); });
@@ -330,9 +336,11 @@ const ok = (cond, label) => {
       dbOffRack: loadingDetail(19, 'dumbbell'),
       stackDetail: loadingDetail(45, 'machine'),
       stackBetween: loadingDetail(47, 'machine'),
-      dbClass: loadGraphic('dumbbell', 18).className,
-      stackClass: loadGraphic('stack', 45).className,
-      barClass: loadGraphic('bar', 100).className,
+      dbDrawn: G.rowPicture('dumbbell', 18, state.profile),
+      stackDrawn: G.rowPicture('machine', 45, state.profile),
+      barDrawn: G.rowPicture('barbell', 100, state.profile),
+      undrawn: [...new Set([...Object.values(E.ALTERNATIVES).flat(), ...E.UPPER_BACK_OPTIONS, ...Object.values(SUGGEST).flat()])]
+        .filter((n) => { const g = G.gearOf(n, E.implementFromName(n)); return !(G.glyph(g) && G.rowPicture(g, 40, state.profile) && G.scene(g, 40, state.profile)); }),
       cableGraphic: E.IMPLEMENT_GRAPHIC[implementOf('back1')],
       guessed: E.implementFromName('Seated cable row')
     };
@@ -347,9 +355,10 @@ const ok = (cond, label) => {
   ok(load.dbOffRack.includes('nearest'), 'A weight the rack cannot make is called out');
   ok(load.stackDetail === 'Pin at plate 9', 'The stack editor names the plate');
   ok(load.stackBetween.includes('between plates'), 'A weight between plates is called out');
-  ok(load.dbClass.includes('dumbbell'), 'A dumbbell lift draws the dumbbell');
-  ok(load.stackClass.includes('stack'), 'A machine lift draws the stack');
-  ok(load.barClass === 'barbell', 'A barbell lift still draws the bar');
+  ok(load.dbDrawn.includes('>18<'), 'A dumbbell lift draws the dumbbell with its weight');
+  ok(load.stackDrawn.includes('#d05a50'), 'A machine lift draws the stack with its pin');
+  ok(load.barDrawn.includes('#b9473f'), 'A barbell lift draws the bar and its plates');
+  ok(!load.undrawn.length, `Every listed exercise has a drawing ${load.undrawn}`);
   ok(load.cableGraphic === 'stack', 'Cables draw a stack too');
   ok(load.guessed === 'cable', 'A cable exercise is guessed from its name');
   // Avatars draw the implement; the program page shows one per lift.

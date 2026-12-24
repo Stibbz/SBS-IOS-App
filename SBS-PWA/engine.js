@@ -835,9 +835,12 @@ const IMPLEMENT_HINTS = [
   ['bodyweight', ['pull-up', 'pullup', 'chin-up', 'chinup', 'dip', 'push-up', 'pushup',
     'glute-ham', 'back raise', 'hanging leg raise', 'sit-up', 'plank']],
   ['dumbbell', ['dumbbell', 'db ', 'hammer curl', 'lateral raise', 'side delt raise']],
+  // "Extension" alone is a leg machine; these are done on a cable.
+  ['cable', ['overhead ext', 'triceps ext', 'tricep ext', 'cable']],
   ['machine', ['machine', 'leg press', 'hack squat', 'smith', 'extension', 'leg curl',
     'hamstrings curl', 'hamstring curl', 'seated calf', 'calf raise', 'pec deck']],
   ['cable', ['cable', 'pushdown', 'pull-down', 'pulldown', 'face pull', 'crossover', 'rope ']],
+  ['dumbbell', ['flye', 'fly']],
   ['barbell', ['barbell', 'bench press', 'squat', 'deadlift', 'press', 'row', 'shrug',
     'curl', 'skullcrusher', 'hip thrust', 'glute bridge', 'good morning', 'pull', 'raise']]
 ];
@@ -1090,6 +1093,7 @@ function selfTest() {
     ['Smith machine squat', 'barbell'], ['Calf raises', 'machine'],
     ['Barbell rows', 'barbell'], ['T-bar row', 'barbell'], ['Trap bar shrugs', 'barbell'],
     ['Bench Press', 'barbell'], ['Skullcrushers', 'barbell'],
+    ['Overhead extensions', 'cable'], ['Leg extensions', 'machine'], ['Rear delt flyes', 'dumbbell'], ['Cable flyes', 'cable'], ['Leg Press', 'machine'],
     ['Chin-up', 'bodyweight'], ['Glute-ham raise', 'bodyweight'], ['Dips', 'bodyweight']
   ]) {
     expect(`${name} reads as ${want}`, implementFromName(name) === want ? 1 : 0, 1);

@@ -687,10 +687,8 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
   position: relative;
 }
 .rest-ring i { position: absolute; inset: 5px; border-radius: 50%; background: #2a2a2d; }
-.restbar.ready .rest-ring { background: var(--done); }
 .rest-info { flex: 1; min-width: 0; }
 .rest-clock { font-size: 1.5rem; font-weight: 700; line-height: 1.05; letter-spacing: -0.02em; }
-.restbar.ready .rest-clock { color: var(--done); }
 .rest-label, .rest-reason { font-size: 0.78rem; color: var(--ink-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rest-reason { display: none; }
 .rest-mode { font-size: 0.72rem; font-weight: 700; color: #ff5c7a; white-space: nowrap; }
@@ -705,7 +703,6 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
   text-align: center;
 }
 .rest-btn.go { background: var(--white); color: var(--on-white); padding: 0 16px; }
-.restbar.ready .rest-btn.go { background: var(--done); }
 
 /* ---------- Heart-rate bar ----------------------------------------------- */
 
@@ -897,12 +894,12 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
   color: var(--ink-faint);
   font-size: 0.86rem;
 }
-.stack-row.on { background: rgba(62, 123, 250, 0.18); color: var(--ink); }
+.stack-row.on { background: var(--raised-2); color: var(--ink); }
 .stack-row.pinned { box-shadow: inset 0 0 0 1.5px var(--blue); color: var(--ink); font-weight: 600; }
 .stack-plate { width: 22px; text-align: right; color: var(--ink-faint); }
 .stack-row.on .stack-plate { color: var(--ink-dim); }
 .stack-weight { flex: 1; }
-.stack-pin { width: 16px; height: 6px; border-radius: 3px; background: #f5c451; }
+.stack-pin { width: 16px; height: 6px; border-radius: 3px; background: #d05a50; }
 
 .plates { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .plate {
@@ -1244,8 +1241,6 @@ body.dragging { overflow: hidden; }
 .wk-set-mark svg { width: 16px; height: 16px; }
 
 /* Skipping a set */
-.set.has-skip { grid-template-columns: 58px minmax(0, 1fr) auto auto; column-gap: 8px; }
-.set-skip { align-self: center; padding: 6px 10px; border-radius: 999px; background: var(--raised-2); color: var(--ink-dim); font-size: 0.8rem; font-weight: 600; }
 .set.is-skipped .set-circle { color: var(--ink-faint); border-style: dashed; }
 .set.is-skipped .set-main { color: var(--ink-faint); text-decoration: line-through; }
 .reason-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 14px 16px; height: auto; }

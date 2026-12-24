@@ -1,0 +1,254 @@
+#!/usr/bin/env node
+/*
+ * Interaction checks on the demo build: synthetic data, no server. Same setup
+ * as ui-smoke.js; run both before pushing UI changes.
+ *
+ *   node SBS-PWA/demo/build-artifact.js > /tmp/sbs-demo.html
+ *   node tests/ui-interactions.js /tmp/sbs-demo.html
+ */
+'use strict';
+const http = require('node:http');
+const fs = require('node:fs');
+const { chromium, devices } = require('playwright');
+
+const html = fs.readFileSync(process.argv[2] || '/tmp/sbs-demo.html');
+let failures = 0;
+const ok = (cond, label) => {
+  console.log(`${cond ? 'ok  ' : 'FAIL'} ${label}`);
+  if (!cond) failures++;
+};
+
+(async () => {
+  // Over http, because the back button and refresh need a real history entry.
+  const server = http.createServer((req, res) => {
+    if (req.url !== '/') { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(html);
+  }).listen(0);
+  const browser = await chromium.launch();
+  const open = async (options) => {
+    const page = await (await browser.newContext(options)).newPage();
+    page.setDefaultTimeout(5000);
+    page.errors = [];
+    page.on('pageerror', (e) => page.errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('404')) page.errors.push(m.text()); });
+    await page.goto(`http://localhost:${server.address().port}/`);
+    await page.waitForTimeout(600);
+    await page.evaluate(() => document.querySelector('.demo-switch')?.remove());
+    return page;
+  };
+  const tap = (page, sel) => page.locator(sel).first().evaluate((n) => n.click());
+  const settle = (page) => page.waitForTimeout(400);
+  const setsDone = (page) => page.evaluate(() => dayItems(currentWeek(), activeDay).reduce((a, i) => a + i.done, 0));
+  const swipe = async (page, sel, by = -150) => {
+    await page.locator(sel).first().evaluate((n) => n.scrollIntoView({ block: 'center' }));
+    const b = await page.locator(sel).first().boundingBox();
+    const x = b.x + b.width * 0.7, y = b.y + b.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + by / 2, y, { steps: 4 });
+    await page.mouse.move(x + by, y, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+  };
+  const press = async (page, sel, ms) => {
+    const b = await page.locator(sel).first().boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(ms);
+    await page.mouse.up();
+    await page.waitForTimeout(350);
+  };
+  const phone = devices['iPhone 13'];
+
+  const jobs = {
+    async navigation() {
+      const p = await open(phone);
+      const where = () => p.evaluate(() => `${view} ${Math.round(scrollY)}`);
+      await p.evaluate(() => scrollTo(0, 600));
+      await tap(p, '.insight');
+      await settle(p);
+      ok(await where() === 'lift 0', 'A lift opens at the top');
+      await p.click('[aria-label^="Back"]');
+      await settle(p);
+      ok(await where() === 'home 600', 'The arrow goes back to the same spot');
+      await tap(p, '.insight');
+      await settle(p);
+      await p.goBack();
+      await settle(p);
+      ok(await where() === 'home 600', 'So does the phone\'s own back');
+      await tap(p, '.insight');
+      await settle(p);
+      await p.reload();
+      await p.waitForTimeout(600);
+      ok((await where()).startsWith('lift'), 'A refresh keeps the page');
+
+      await p.evaluate(() => { view = 'history'; render(); });
+      ok(await p.evaluate(() => [...document.querySelectorAll('.ux-tile, .chip-btn')].every((n) => n.scrollWidth <= n.clientWidth + 1)), 'No exercise button is narrower than its text');
+      await p.fill('#ux-find', 'bnech');
+      ok(/of \d+ workouts, showing .*Bench/.test(await p.textContent('.ux-count')), 'Search forgives a typo');
+      await p.fill('#ux-find', '');
+      await p.click('.ux-tile');
+      ok(await p.locator('.chip-btn.on').count() === 1, 'A tapped exercise becomes a removable filter');
+      await p.fill('#ux-find', 'zzzzzz');
+      ok(await p.locator('.ux-none button').isVisible(), 'No result offers a way on');
+      ok(!p.errors.length, `No page errors ${p.errors}`);
+    },
+
+    async sets() {
+      const p = await open(phone);
+      await tap(p, '.next-card .cta');
+      await settle(p);
+      await tap(p, '.link-btn:text("Skip warm-up")');
+      const set = (i) => p.evaluate((n) => { const x = ensureLiftEntry(currentWeek(), activeDay, 'bench').sets[n]; return `${x.done ? x.reps : x.skipped ? 'skipped' : '-'}`; }, i);
+      const circle = '.ex-card.open .set >> nth=0 >> .set-circle';
+      await p.dblclick(circle);
+      ok(await set(0) === '7' && await set(1) === '-', 'One tap logs the target; a double tap does no more');
+      await p.waitForTimeout(500);
+      await p.dblclick('.ux-log');
+      ok(await set(1) === '7' && await set(2) === '-', 'The pinned button does not log twice either');
+      await p.waitForTimeout(500);
+      const clockBefore = await p.evaluate(() => rest.startedAt);
+      await p.click(circle);
+      ok(await set(0) === 'skipped' && await p.textContent(circle) === '0', 'The next tap sets 0, skipped');
+      for (let i = 0; i < 3; i++) await p.click(circle);
+      ok(await set(0) === '3', 'Each tap after that adds a rep');
+      await p.click('.ex-card.open .set >> nth=0 >> .set-reps');
+      ok(await set(0) === '4', 'The big reps number counts too');
+      ok(await p.evaluate(() => rest.startedAt) === clockBefore, 'Correcting reps leaves the rest timer alone');
+      await p.click('.ex-card.open .set >> nth=1 >> .set-circle');
+      await p.click('.toast.undo button');
+      ok(await set(1) === '7', 'Undo brings the reps back');
+
+      await press(p, '.ex-card.open .set >> nth=1 >> .set-circle', 600);
+      ok(await p.locator('.sheet.open').count() === 1 && await set(1) === '7', 'A long press opens the options and changes nothing');
+      await p.keyboard.press('Escape');
+      await settle(p);
+
+      // Delete: swipe, then hold
+      const count = () => p.evaluate(() => setCountFor('bench', currentWeek()));
+      await swipe(p, '.ex-card.open .set >> nth=2');
+      ok(await p.locator('.swipe.open').count() === 1 && await count() === 4, 'A swipe only uncovers Delete');
+      await press(p, '.swipe.open .swipe-del', 300);
+      ok(await count() === 4, 'Letting go early keeps the set');
+      await press(p, '.swipe.open .swipe-del', 950);
+      ok(await count() === 3 && await set(0) === '4' && await set(1) === '7', 'Holding deletes it, and the others stay');
+      await swipe(p, '.ex-card.open .set >> nth=2');
+      ok(/clear/i.test(await p.textContent('.swipe.open .swipe-del')), 'The last set can be cleared, not deleted');
+      await p.mouse.click(180, 20);
+      await settle(p);
+      ok(await p.locator('.swipe.open').count() === 0, 'A tap elsewhere covers it again');
+
+      await p.click('.ex-card.open .set >> nth=2 >> .set-circle');
+      await settle(p);
+      ok(await p.locator('.sheet.open').count() === 1, 'The last set asks for reps');
+      await p.click('.rep.target');
+      await p.click('.sheet .btn.big');
+      await settle(p);
+      ok(await p.evaluate(() => activeItem) === 'lift:ohp', 'Then the next exercise opens');
+
+      // Leg Press reads as a stack, not a bar
+      await p.evaluate(() => openItem('lift:squatAux1'));
+      await settle(p);
+      const press1 = await p.textContent('.ex-card.open .sets-list');
+      ok(/pin \d+/.test(press1) && !/side/.test(press1), 'Leg Press shows its pin, nothing per side');
+
+      // Accessories: finishing by tap waits a moment, then moves on
+      const acc = () => p.evaluate(() => ensureSession(currentWeek(), activeDay).accessories.length);
+      await p.evaluate(() => openItem('acc:0'));
+      await settle(p);
+      for (let i = 0; i < 3; i++) { await p.click(`.ex-card.open .set >> nth=${i} >> .set-circle`); await p.waitForTimeout(500); }
+      ok(await p.evaluate(() => activeItem) === 'acc:0', 'After the final tap the exercise stays for a correction');
+      await p.waitForTimeout(2600);
+      ok(await p.evaluate(() => activeItem) !== 'acc:0', 'Then it folds');
+      const n = await acc();
+      await swipe(p, '[data-item="acc:1"] .ex-card-head');
+      await press(p, '.swipe.open .swipe-del', 950);
+      ok(await acc() === n - 1, 'An added exercise swipes away too');
+
+      // Rest timer
+      await p.evaluate(() => { window.rang = 0; window.bell = () => { window.rang++; }; rest.active || startRest({ exerciseKind: 'main', setKind: 'normal', liftName: 'Bench', setNo: 1 }); rest.manualTarget = 15; rest.startedAt = Date.now() - 14600; });
+      await p.waitForTimeout(1200);
+      ok(await p.evaluate(() => window.rang === 1 && !rest.active && !document.querySelector('#restbar').classList.contains('open')), 'When rest ends it rings once and goes away');
+      await p.evaluate(() => { startRest({ exerciseKind: 'main', setKind: 'normal', liftName: 'Bench', setNo: 1 }); rest.manualTarget = 15; rest.startedAt = Date.now() - 90000; });
+      await p.waitForTimeout(500);
+      ok(await p.evaluate(() => window.rang === 1 && !rest.active), 'A rest that ended while the app slept closes silently');
+      ok(!p.errors.length, `No page errors ${p.errors}`);
+    },
+
+    async rules() {
+      const p = await open(phone);
+      ok(await p.evaluate(() => {
+        chooseProgram('novice');
+        const blocked = !canDeleteLiftSet({ prescribed: { kind: 'normal' }, liftId: 'nPec1', index: 0, week: 1 });
+        chooseProgram('strength');
+        const counted = !canDeleteLiftSet({ prescribed: { kind: 'normal' }, liftId: 'bench', index: 0, week: 1 });
+        return blocked && counted;
+      }), 'Programs that set or count the sets themselves only offer Clear');
+      ok(await p.evaluate(() => { const d = ringBell(44100); return d.length > 44100 * 3 && d.every((x) => Number.isFinite(x) && Math.abs(x) <= 1); }), 'The bell renders cleanly');
+      const forms = await open(phone);
+      await tap(forms, '.next-card .cta');
+      await settle(forms);
+      await forms.click('.list-row.add');
+      await settle(forms);
+      await forms.fill('#ux-name', 'latral rases');
+      ok(/Lateral raises/.test(await forms.textContent('.ux-tips')), 'A misspelt exercise gets a one-tap fix');
+      ok(!forms.errors.length, `No page errors ${forms.errors}`);
+    },
+
+    async keyboard() {
+      const d = await open({ viewport: { width: 1280, height: 800 } });
+      await tap(d, '.next-card .cta');
+      await tap(d, '.link-btn:text("Skip warm-up")');
+      await d.locator('.set.is-next .set-circle').focus();
+      await d.keyboard.press('Enter');
+      await d.waitForTimeout(600);
+      ok(await d.evaluate(() => document.activeElement.matches('.set.is-next .set-circle')), 'Logging by keyboard moves on to the next set');
+      await d.locator('.set.is-done .set-circle').focus();
+      for (let i = 0; i < 3; i++) await d.keyboard.press('Enter');
+      ok(await d.evaluate(() => document.activeElement.matches('.set.is-done .set-circle') && document.activeElement.textContent === '2'), 'Counting reps works by keyboard and keeps its place');
+      await d.locator('.set.is-done .set-body').focus();
+      await d.keyboard.press('Enter');
+      await settle(d);
+      let inside = true;
+      for (let i = 0; i < 40; i++) {
+        await d.keyboard.press('Tab');
+        inside = inside && await d.evaluate(() => document.activeElement === document.body || $('#sheet').contains(document.activeElement));
+      }
+      ok(inside, 'Tab stays inside an open dialog');
+      const del = d.locator('.sheet .hold', { hasText: 'delete set' });
+      await del.focus();
+      await d.keyboard.press('Enter');
+      await d.keyboard.press('Enter');
+      await settle(d);
+      ok(await d.evaluate(() => setCountFor('bench', currentWeek())) === 3, 'Delete works by keyboard with two presses');
+      await d.locator('.set-circle').first().click({ button: 'right' });
+      await settle(d);
+      ok(await d.locator('.sheet.open').count() === 1, 'A right click opens the options');
+      ok(!d.errors.length, `No page errors ${d.errors}`);
+    },
+
+    async calm() {
+      const r = await open({ ...phone, reducedMotion: 'reduce' });
+      await r.evaluate(() => {
+        window.played = 0;
+        const animate = Element.prototype.animate;
+        Element.prototype.animate = function (...a) { window.played++; return animate.apply(this, a); };
+      });
+      await tap(r, '.next-card .cta');
+      await r.click('.ux-log');
+      await swipe(r, '.ex-card.open .swipe .set');
+      await press(r, '.swipe.open .swipe-del', 300);
+      await r.click('[aria-label^="Back"]');
+      await r.click('#nav button:has-text("Settings")');
+      await tap(r, '.switch');
+      ok(await r.evaluate(() => window.played) === 0, 'Reduced motion plays no animation');
+    }
+  };
+  await Promise.all(Object.entries(jobs).map(([name, run]) => run().catch((e) => ok(false, `${name}: ${e.message.split('\n')[0]} ${(e.stack.match(/ui-interactions.js:\d+/) || [''])[0]}`))));
+
+  await browser.close();
+  server.close();
+  console.log(failures ? `${failures} check(s) failed.` : 'All checks passed.');
+  process.exit(failures ? 1 : 0);
+})();
