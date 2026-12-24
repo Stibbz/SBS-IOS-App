@@ -126,6 +126,38 @@ body.ux-docked .nav { display: none; }
 body.ux-docked #app .btn.cta:not(.done) { display: none; }
 body.ux-docked .restbar { z-index: 47; }
 
+/* ---------- the workout under way, seen from elsewhere -------------------- */
+
+body.ux-live { --nav-h: calc(136px + var(--safe-bottom)); }
+body.ux-live .nav { height: calc(64px + var(--safe-bottom)); }
+.ux-live-bar { position: fixed; z-index: 45; left: 8px; right: 8px; bottom: calc(68px + var(--safe-bottom)); display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 8px 0 16px; border-radius: 16px; background: #24443a; box-shadow: inset 0 0 0 1.5px var(--done), 0 8px 24px rgba(0, 0, 0, 0.4); text-align: left; }
+.ux-live-bar[hidden] { display: none; }
+.ux-live-bar > i { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--done); }
+.ux-live-bar .grow { flex: 1; min-width: 0; }
+.ux-live-bar .grow > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ux-live-bar b { font-weight: 700; }
+.ux-live-bar .grow span { font-size: 0.86rem; color: var(--ink-dim); }
+.ux-live-go { flex: 0 0 auto; display: grid; place-items: center; height: 44px; padding: 0 18px; border-radius: 22px; background: var(--done); color: var(--on-white); font-weight: 700; }
+.ux-live-bar.is-old { background: var(--raised); box-shadow: inset 0 0 0 1.5px var(--ink-dim), 0 8px 24px rgba(0, 0, 0, 0.4); }
+.ux-live-bar.is-old > i { background: none; box-shadow: inset 0 0 0 2px var(--ink-dim); }
+.ux-live-bar.is-old .ux-live-go { background: var(--raised-2); color: var(--ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .ux-live-bar:not(.is-old) > i { animation: ux-live 2s ease-in-out infinite; }
+}
+@keyframes ux-live { 50% { opacity: 0.35; } }
+
+/* ---------- past workouts --------------------------------------------------- */
+
+.topbar-note.past { padding: 6px 12px; border-radius: 16px; background: var(--raised); color: var(--yellow); font-weight: 650; }
+.past-note { margin: 12px 0; padding: 14px 16px; border-radius: var(--r-lg); background: var(--raised); box-shadow: inset 0 0 0 1.5px var(--raised-2); }
+.past-note.changed { box-shadow: inset 0 0 0 1.5px var(--yellow); }
+.past-note > b, .past-note > span { display: block; }
+.past-note > b { color: var(--yellow); font-weight: 700; }
+.past-note > span { font-size: 0.9rem; color: var(--ink-dim); }
+.past-note-row { display: flex; gap: 8px; margin-top: 10px; }
+.past-note-row .chip-btn { min-height: 44px; flex: 1; }
+html[data-past] :is(.ex-stack, .sets-list) { filter: saturate(0.3); }
+
 /* ---------- find ---------------------------------------------------------- */
 
 .ux-find { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -266,6 +298,9 @@ html:root .sheet-head { touch-action: none; }
   html:root .ex-stack { margin: 0; }
   html:root :is(.chip-row:not(.wrap), .ux-tiles) { flex-wrap: wrap; }
 
+  html:root:not([data-view="setup"]) body.ux-live { --nav-h: 96px; }
+  html:root body.ux-live .nav { height: auto; }
+  html:root .ux-live-bar { left: calc(var(--rail) + (100vw - var(--rail) - 520px) / 2); right: auto; width: 520px; bottom: 20px; }
   html:root .ux-dock { left: calc(var(--rail) + (100vw - var(--rail) - 640px) / 2); right: auto; width: 640px; bottom: 16px; height: 88px; border-radius: 20px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
   html:root:not([data-view="setup"]) .restbar { left: calc(var(--rail) + (100vw - var(--rail)) / 2); }
   html:root:not([data-view="setup"]) .toast { left: calc(var(--rail) + (100vw - var(--rail)) / 2); }

@@ -205,6 +205,89 @@ const ok = (cond, label) => {
       ok(!p.errors.length, `No page errors ${p.errors}`);
     },
 
+    async past() {
+      const p = await open(phone);
+      const bar = () => p.locator('.ux-live-bar').isVisible();
+      const at = () => p.evaluate(() => signatureForTest());
+      await p.evaluate(() => { window.signatureForTest = () => `${view} ${currentWeek()}-${activeDay}`; });
+      const reps = () => p.evaluate(() => state.sessions['3-0'].lifts[days()[0].lifts[0]].sets[0].reps);
+      const nav = (name) => p.locator(`#nav button:has-text("${name}")`).evaluate((n) => n.click());
+      const sheet = () => p.locator('.sheet.open:has-text("You changed a past workout")').count();
+      ok(!await bar(), 'No workout bar before a workout starts');
+      await tap(p, '.next-card .cta');
+      await tap(p, '.link-btn:text("Skip warm-up")');
+      await p.click('.ux-log');
+      await settle(p);
+      const live = await at();
+      const restAt = await p.evaluate(() => rest.startedAt);
+      ok(!await bar(), 'Nor inside the workout itself');
+      for (const tab of ['Home', 'Program', 'Progress', 'Settings']) {
+        await nav(tab);
+        await settle(p);
+        ok(await bar(), `${tab} shows the workout is active`);
+      }
+      ok(/Workout active.*1 of \d+ sets/s.test(await p.textContent('.ux-live-bar')), 'With its progress');
+
+      await p.evaluate(() => goToDay(3, 0));
+      await settle(p);
+      ok(await bar() && /Past workout/.test(await p.textContent('.topbar')) && /Not active/.test(await p.textContent('.past-note')) && !await p.locator('.ux-dock').isVisible(), 'A past workout says so, and has no log button');
+      await nav('Home');
+      await settle(p);
+      ok(!await sheet(), 'Only looking asks nothing');
+
+      const edit = async () => {
+        await p.evaluate(() => { goToDay(3, 0); openItem(`lift:${days()[0].lifts[0]}`); });
+        await settle(p);
+        await p.locator('.ex-card.open .set >> nth=0 >> .rep-more').evaluate((n) => n.click());
+      };
+      const was = await reps();
+      await edit();
+      ok(await reps() === was + 1 && /You changed this/.test(await p.textContent('.past-note')), 'A change is flagged at once');
+      ok(await p.evaluate(() => rest.startedAt) === restAt, 'and leaves the running rest timer alone');
+      await nav('Progress');
+      await settle(p);
+      ok(await sheet() === 1 && await at() === 'today 3-0' && await p.evaluate(() => view) === 'today', 'Leaving asks first');
+      await p.click('.sheet .link-btn:text("Keep editing")');
+      await settle(p);
+      ok(await reps() === was + 1 && await p.evaluate(() => view) === 'today', 'Keep editing stays');
+      await p.goBack();
+      await settle(p);
+      ok(await sheet() === 1, 'The phone\'s own back asks too');
+      await p.click('.sheet .btn:has-text("Reset")');
+      await settle(p);
+      ok(await reps() === was && await p.evaluate(() => view) !== 'today', 'Reset puts it back and leaves');
+      await edit();
+      await p.click('.ux-live-bar');
+      await settle(p);
+      await p.click('.sheet .btn:has-text("Save changes")');
+      await settle(p);
+      ok(await reps() === was + 1 && await at() === live, 'Save keeps it, and Resume lands in the active workout');
+
+      // Clearing and logging again in the past: no rest timer, dated that day
+      ok(await p.evaluate(() => {
+        goToDay(3, 0);
+        const id = days()[0].lifts[0], e = state.sessions['3-0'].lifts[id], started = rest.startedAt;
+        clearLiftSet({ entry: e, index: 0 });
+        openItem(`lift:${id}`);
+        document.querySelector('.ex-card.open .set .set-circle').click();
+        const fine = e.sets[0].done && e.sets[0].at === state.sessions['3-0'].finishedAt && rest.startedAt === started;
+        resetPast([...pastEdits.values()]); render();
+        return fine;
+      }), 'A set logged into the past keeps that date and starts no rest');
+
+      // The history list
+      await p.evaluate(() => { view = 'history'; openWorkouts.add('1:2-1'); openExercises.add(`1:2-1:lift:${days()[1].lifts[0]}`); editingExercises.add(`1:2-1:lift:${days()[1].lifts[0]}`); render(); });
+      ok(await p.locator('.wk-body .past-note').count() === 1, 'Editing in the list shows the notice');
+      await p.evaluate(() => { state.sessions['2-1'].lifts[days()[1].lifts[0]].sets[0].reps += 2; save(); render(); });
+      await nav('Home');
+      await settle(p);
+      ok(await sheet() === 1, 'and leaving the list asks');
+      await p.click('.sheet .btn:has-text("Save changes")');
+      await settle(p);
+      ok(await p.evaluate(() => view) === 'home', 'Then goes on');
+      ok(!p.errors.length, `No page errors ${p.errors}`);
+    },
+
     async rules() {
       const p = await open(phone);
       ok(await p.evaluate(() => {

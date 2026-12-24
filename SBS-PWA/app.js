@@ -1135,8 +1135,8 @@ function continueWorkout() {
   // Already on a workout day: carry on with that one.
   let week = currentWeek();
   let dayIndex = activeDay;
-  if (!['today', 'exercise'].includes(view)) {
-    const next = nextWorkout();
+  if (!['today', 'exercise'].includes(view) || isPast(week, dayIndex)) {
+    const next = activeWorkout() || nextWorkout();
     if (!next) { view = 'home'; render(); return; }
     week = next.week;
     dayIndex = next.dayIndex;
@@ -1155,7 +1155,9 @@ function renderToday(root) {
   const week = currentWeek();
   if (activeDay >= days().length) activeDay = 0;
   const day = days()[activeDay];
-  seedExtras(week, activeDay);
+  watchPast(week, activeDay);
+  const past = isPast(week, activeDay);
+  if (!past) seedExtras(week, activeDay);
   const items = dayItems(week, activeDay);
   const session = ensureSession(week, activeDay);
   const next = nextItem(items);
@@ -1171,7 +1173,8 @@ function renderToday(root) {
   back.setAttribute('aria-label', 'Back to home');
   bar.appendChild(back);
   const mins = session.startedAt && !session.finishedAt ? Math.floor((Date.now() - session.startedAt) / 60000) : null;
-  if (mins != null && mins < 600) bar.appendChild(el('span', 'topbar-note', `${mins} min`));
+  if (past) bar.appendChild(el('span', 'topbar-note past', pastEdits.has(sessionKey(week, activeDay)) && pastChanged(pastEdits.get(sessionKey(week, activeDay))) ? 'Past workout, changed' : 'Past workout'));
+  else if (mins != null && mins < 600) bar.appendChild(el('span', 'topbar-note', `${mins} min`));
   bar.appendChild(el('span', 'spacer'));
   bar.appendChild(syncPillButton());
   bar.appendChild(hrButton());
@@ -1181,6 +1184,8 @@ function renderToday(root) {
   head.appendChild(el('div', 'page-eyebrow', `${dayDateLabel(week, activeDay)} · ${weekLabel(week)}${rampNote(week)}`));
   head.appendChild(el('h1', null, `${day.name} · Week ${week}`));
   root.appendChild(head);
+  const note = pastNote(week, activeDay);
+  if (note) root.appendChild(note);
 
   if (E.isDeloadWeek(week)) {
     const n = el('div', 'notice deload');
@@ -1384,10 +1389,10 @@ function toggleFinish(week, dayIndex) {
   const session = ensureSession(week, dayIndex);
   const missing = session.finishedAt ? [] : liftsNeedingReason(week, dayIndex);
   if (missing.length) { openMissReasonSheet(week, dayIndex, missing, () => toggleFinish(week, dayIndex)); return; }
-  session.finishedAt = session.finishedAt ? null : Date.now();
+  const past = isPast(week, dayIndex);
+  session.finishedAt = session.finishedAt ? null : logTime(week, dayIndex);
   if (session.finishedAt) {
-    captureSessionHr(week, dayIndex);
-    stopRest();
+    if (!past) { captureSessionHr(week, dayIndex); stopRest(); }
     save();
     openSummary(week, dayIndex);
     return;
@@ -1442,6 +1447,7 @@ function renderExercisePage(root) {
   const items = dayItems(week, activeDay);
   const idx = items.findIndex((it) => it.key === activeItem);
   if (idx < 0) { view = 'today'; renderToday(root); return; }
+  watchPast(week, activeDay);
   const it = items[idx];
 
   // Top bar: back to the day, sync, strap
@@ -1466,6 +1472,8 @@ function renderExercisePage(root) {
   root.appendChild(hero);
   hero.appendChild(title);
 
+  const note = pastNote(week, activeDay);
+  if (note) root.appendChild(note);
   if (it.kind === 'lift') renderLiftPage(root, title, week, it);
   else renderFreePage(root, title, week, it);
 
@@ -1773,7 +1781,7 @@ function stepReps(id, s, planned, by, label) {
   if (to < 0) return;
   document.querySelector('.toast.undo')?.remove();
   Object.assign(s, { done: to > 0, reps: to > 0 ? to : null });
-  if (to > 0) { delete s.skipped; if (!s.at) s.at = Date.now(); } else s.skipped = true;
+  if (to > 0) { delete s.skipped; if (!s.at) s.at = logTime(); } else s.skipped = true;
   counting = id;
   say(to > 0 ? `${label}: ${to} reps` : `${label}: 0 reps, skipped`);
   countChanged();
@@ -1816,7 +1824,7 @@ function countReps(id, logged, label) {
     logged.reps = (logged.done ? Number(logged.reps) || 0 : 0) + 1;
     logged.done = true;
     delete logged.skipped;
-    if (!logged.at) logged.at = Date.now();
+    if (!logged.at) logged.at = logTime();
     say(`${label}: ${logged.reps} reps`);
   }
   counting = id;
@@ -1925,15 +1933,17 @@ function loadingDetail(weight, implement) {
 function completeLiftSet(o, weight, reps, rir) {
   const { entry, index, prescribed, plan, liftId } = o;
   const logged = entry.sets[index];
+  const past = isPast(o.week, o.dayIndex);
+  const at = logTime(o.week, o.dayIndex);
   logged.weight = weight;
   logged.reps = reps;
   if (rir != null) logged.rir = rir;
   logged.done = true;
   delete logged.skipped;
-  logged.at = Date.now();
+  logged.at = at;
   const session = ensureSession(o.week, o.dayIndex);
-  if (!session.startedAt) session.startedAt = Date.now();
-  startRest({
+  if (!session.startedAt) session.startedAt = at;
+  if (!past) startRest({
     exerciseKind: plan.isAux ? 'aux' : (E.isMainLift(liftId) ? 'main' : 'accessory'),
     setKind: prescribed.kind === 'repout' || prescribed.kind === 'rir' ? 'repout' : 'normal',
     liftName: plan.liftName,
@@ -2118,7 +2128,7 @@ function openLiftSetSheet(o) {
     onLog: (w, r, rir) => {
       if (o.review && !logged.done) {
         // Fixing a past workout: mark it done without starting a rest timer.
-        Object.assign(logged, { weight: w, reps: r, done: true, at: logged.at || o.at || Date.now() });
+        Object.assign(logged, { weight: w, reps: r, done: true, at: logged.at || o.at || logTime(week, o.dayIndex) });
         delete logged.skipped;
         if (rir != null) logged.rir = rir;
         save();
@@ -2352,14 +2362,16 @@ function clearFreeSet(holder, i) {
 
 function completeFreeSet(holder, i, weight, reps, label, tapped) {
   const s = holder.sets[i];
+  const past = isPast(currentWeek(), activeDay);
+  const at = logTime();
   s.weight = weight;
   s.reps = reps;
   s.done = true;
   delete s.skipped;
-  s.at = Date.now();
+  s.at = at;
   const session = ensureSession(currentWeek(), activeDay);
-  if (!session.startedAt) session.startedAt = Date.now();
-  startRest({ exerciseKind: 'accessory', setKind: 'normal', liftName: label, setNo: i + 1 });
+  if (!session.startedAt) session.startedAt = at;
+  if (!past) startRest({ exerciseKind: 'accessory', setKind: 'normal', liftName: label, setNo: i + 1 });
   save();
   if (tapped) advanceSoon(); else advanceWorkout(currentWeek(), activeDay);
   render();
@@ -2966,6 +2978,138 @@ function nextWorkout() {
   return null;
 }
 
+/* ---------- The workout under way, and past ones ------------------------- */
+
+const RECENT_MS = 12 * 3600000;
+
+function lastLogged(session) {
+  let t = session.startedAt || 0;
+  for (const h of [...Object.values(session.lifts || {}), session.upperBack, ...(session.accessories || [])]) {
+    for (const x of h?.sets || []) if (x.at > t) t = x.at;
+  }
+  return t;
+}
+
+/**
+ * The workout you are in: started, not finished, and the latest one touched in
+ * the last twelve hours. Failing that, an older one that was never completed.
+ */
+function activeWorkout() {
+  let best = null;
+  days().forEach((_, i) => {
+    for (let w = 1; w <= E.TOTAL_WEEKS; w++) {
+      const s = state.sessions[sessionKey(w, i)];
+      if (!s || s.finishedAt || !sessionStarted(w, i)) continue;
+      const at = lastLogged(s);
+      if (Date.now() - at < RECENT_MS && at > (best?.at || 0)) best = { week: w, dayIndex: i, at, recent: true };
+    }
+  });
+  if (best) return best;
+  const next = nextWorkout();
+  if (!next?.inProgress) return null;
+  return { week: next.week, dayIndex: next.dayIndex, at: lastLogged(state.sessions[sessionKey(next.week, next.dayIndex)]), recent: false };
+}
+
+/** Logged, and not the one under way: editing it is correcting the log. */
+function isPast(week, dayIndex) {
+  const s = state.sessions[sessionKey(week, dayIndex)];
+  if (!s || !(s.finishedAt || sessionStarted(week, dayIndex))) return false;
+  if (s.finishedAt) return true;
+  const a = activeWorkout();
+  return !(a && a.week === week && a.dayIndex === dayIndex);
+}
+
+/** When a set logged now was lifted: a correction belongs to that workout's own day. */
+function logTime(week = currentWeek(), dayIndex = activeDay) {
+  return (isPast(week, dayIndex) && sessionTime(state.sessions[sessionKey(week, dayIndex)])) || Date.now();
+}
+
+/* Past workouts being corrected. Every edit is stored at once, as always, so
+   nothing is lost if the phone dies; the copy from before is kept here until
+   you choose to save or reset. */
+const pastEdits = new Map();
+
+/** What a reset would change: everything logged, without sync stamps or empty rows. */
+function loggedContent(s) {
+  const sets = (list) => (list || []).filter((x) => handled(x) || x.reps != null || x.weight != null)
+    .map((x) => [x.weight ?? null, x.reps ?? null, x.rir ?? null, !!x.done, !!x.skipped]);
+  const free = (h) => [h.name, sets(h.sets)];
+  const kept = (h) => h && (h.adhoc || sets(h.sets).length);
+  return JSON.stringify([s?.notes || '',
+    Object.entries(s?.lifts || {}).map(([id, e]) => [id, sets(e.sets), e.setCount ?? null, e.single8 ?? null, e.notes || '', e.missReason || null, e.cutoffAt ?? null])
+      .filter((x) => JSON.stringify(x.slice(1)) !== '[[],null,null,"",null,null]').sort((a, b) => (a[0] < b[0] ? -1 : 1)),
+    kept(s?.upperBack) ? free(s.upperBack) : null, (s?.accessories || []).filter(kept).map(free)]);
+}
+const pastChanged = (p) => !!state.sessions[p.key] && loggedContent(state.sessions[p.key]) !== loggedContent(JSON.parse(p.before));
+
+/** Remember a past workout as it is when its page opens. */
+function watchPast(week, dayIndex) {
+  const key = sessionKey(week, dayIndex);
+  if (!isPast(week, dayIndex)) { pastEdits.delete(key); return; }
+  const where = view === 'home' || view === 'history' ? view : 'page';
+  const have = pastEdits.get(key);
+  if (have && (have.where === where || pastChanged(have))) return;
+  pastEdits.set(key, { key, week, dayIndex, where, before: JSON.stringify(state.sessions[key]) });
+}
+
+/** Changed past workouts that the page about to be shown no longer covers. */
+function pastLeaving() {
+  const here = ['today', 'exercise'].includes(view) ? sessionKey(currentWeek(), activeDay)
+    : view === 'summary' && summaryKey ? sessionKey(summaryKey.week, summaryKey.dayIndex) : null;
+  return [...pastEdits.values()].filter((p) => (p.where === 'page' ? p.key !== here : p.where !== view) && pastChanged(p));
+}
+
+function savePast(list) {
+  for (const p of list) pastEdits.delete(p.key);
+  toast('Changes saved', 2000);
+}
+function resetPast(list) {
+  const undo = list.map((p) => [p.key, JSON.stringify(state.sessions[p.key])]);
+  const put = (key, json) => { state.sessions[key] = JSON.parse(json); };
+  for (const p of list) { put(p.key, p.before); pastEdits.delete(p.key); }
+  counting = null;
+  save();
+  invalidateTm();
+  undoToast('Changes reset', () => { for (const [key, json] of undo) put(key, json); save(); invalidateTm(); render(); });
+}
+
+const pastName = (p) => {
+  const at = sessionTime(state.sessions[p.key]);
+  return `${days()[p.dayIndex]?.name || 'Workout'}, week ${p.week}${at ? ` (${fmtDate(new Date(at), { weekday: 'short', day: 'numeric', month: 'short' })})` : ''}`;
+};
+
+/** Leaving with changes: save, reset, or stay. Closing the sheet stays. */
+function openPastSheet(list, leave) {
+  openSheet('You changed a past workout', (panel) => {
+    panel.appendChild(el('div', 'sheet-lead', `${list.map(pastName).join(' and ')}. It is not your active workout, and later weights are worked out from it.`));
+    panel.appendChild(btn('btn primary block big', 'Save changes', () => { closeSheet(); savePast(list); leave(); }));
+    const reset = btn('btn ghost block big', 'Reset to how it was', () => { closeSheet(); resetPast(list); leave(); });
+    reset.style.marginTop = '10px';
+    panel.appendChild(reset);
+    const stay = btn('link-btn', 'Keep editing', closeSheet);
+    stay.style.cssText = 'display:block;margin:14px auto 0';
+    panel.appendChild(stay);
+  });
+}
+
+/** The notice on a past workout, with Save and Reset once something changed. */
+function pastNote(week, dayIndex) {
+  const p = pastEdits.get(sessionKey(week, dayIndex));
+  if (!p) return null;
+  const changed = pastChanged(p);
+  const at = sessionTime(state.sessions[p.key]);
+  const n = el('div', `past-note${changed ? ' changed' : ''}`);
+  n.innerHTML = `<b>${changed ? 'You changed this past workout' : `Past workout${at ? `, ${esc(fmtDate(new Date(at), { weekday: 'long', day: 'numeric', month: 'long' }))}` : ''}`}</b>`
+    + `<span>${changed ? 'Later weights follow from it.' : 'Not active. You can correct it, and later weights will follow.'}</span>`;
+  if (changed) {
+    const row = el('div', 'past-note-row');
+    row.appendChild(btn('chip-btn', 'Reset', () => { resetPast([p]); render(); }));
+    row.appendChild(btn('chip-btn on', 'Save', () => { savePast([p]); render(); }));
+    n.appendChild(row);
+  }
+  return n;
+}
+
 function goToDay(week, dayIndex) {
   if (dayIndex !== activeDay || week !== currentWeek()) activeItem = null;
   viewWeek = week;
@@ -3298,6 +3442,7 @@ function openVersionsSheet(week, dayIndex) {
             async () => {
               try {
                 await store.restore(id, v.rev);
+                pastEdits.delete(sessionKey(week, dayIndex));
                 state = seedLifts(store.toState(defaultState()));
                 invalidateTm();
                 render();
@@ -3341,6 +3486,9 @@ function sessionExercises(week, dayIndex) {
 function workoutDetail(week, dayIndex, wkKey) {
   const box = el('div', 'wk-body');
   const exercises = sessionExercises(week, dayIndex);
+  watchPast(week, dayIndex);
+  const p = pastEdits.get(sessionKey(week, dayIndex));
+  if (p && (pastChanged(p) || exercises.some((ex) => editingExercises.has(`${wkKey}:${ex.key}`)))) box.appendChild(pastNote(week, dayIndex));
   if (!exercises.length) box.appendChild(el('div', 'muted small', 'Nothing logged in this workout.'));
   for (const ex of exercises) {
     const key = `${wkKey}:${ex.key}`;
@@ -3436,6 +3584,9 @@ function renderSummary(root) {
   const day = days()[dayIndex];
   const session = ensureSession(week, dayIndex);
   const stats = summariseSession(week, dayIndex);
+  // Notes on a workout you just finished are part of finishing it.
+  const old = isPast(week, dayIndex) && Date.now() - (sessionTime(session) || 0) > RECENT_MS;
+  if (old) watchPast(week, dayIndex);
 
   const bar = el('div', 'topbar');
   const back = btn('round-btn', null, () => { view = summaryReturn; render(); window.scrollTo(0, 0); });
@@ -3453,6 +3604,8 @@ function renderSummary(root) {
   hero.appendChild(el('div', 'page-eyebrow', `Week ${week} · ${day.name}${session.finishedAt ? ` · ${fmtDate(new Date(session.finishedAt))}` : ''}`));
   hero.appendChild(el('h1', null, session.finishedAt ? 'Workout complete' : 'Workout so far'));
   root.appendChild(hero);
+  const note = old && pastNote(week, dayIndex);
+  if (note) root.appendChild(note);
 
   const vol = stats.volume >= 1000 ? `${(stats.volume / 1000).toFixed(1)}<small> t</small>` : `${Math.round(stats.volume)}<small> ${esc(state.profile.units)}</small>`;
   const tiles = el('div', 'stat-tiles');
@@ -3539,7 +3692,9 @@ function renderSummary(root) {
   root.appendChild(notes);
 
   root.appendChild(btn('btn cta', 'Done', () => { view = summaryReturn; render(); window.scrollTo(0, 0); }));
-  if (session.finishedAt) {
+  if (old) {
+    root.appendChild(btn('btn ghost', 'Correct this workout', () => goToDay(week, dayIndex)));
+  } else if (session.finishedAt) {
     root.appendChild(btn('btn ghost', 'Reopen this workout', () => {
       session.finishedAt = null;
       save();
@@ -5648,6 +5803,8 @@ function afterRemoteChange() {
     saveTimer = null;
     store.persist(state, { except: store.lastIncoming }).catch(() => {});
   }
+  // A newer copy from another device is not something you changed here.
+  for (const p of [...pastEdits.values()]) if (!pastChanged(p)) pastEdits.delete(p.key);
   state = seedLifts(store.toState(defaultState()));
   invalidateTm();
   render();
