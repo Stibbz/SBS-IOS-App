@@ -60,9 +60,11 @@
   const plateInk = (p, profile) => ([15, 5, 1.25].includes(inKg(p, profile)) ? '#1c2321' : '#fff');
   /** A T-bar has one loaded end and no bar weight to subtract. */
   const isTbar = (name) => /t.?bar row/i.test(name || '');
+  /** The plates you have for an exercise: one set for all, unless you gave it its own. */
+  const platesFor = (name, profile) => (profile.platesShared === false && profile.platesBy?.[name]) || profile.plates;
   const platesOn = (name, weight, profile) => (isTbar(name)
-    ? E.platesFor(weight * 2, 0, profile.plates)
-    : E.platesFor(weight, profile.barWeight, profile.plates));
+    ? E.platesFor(weight * 2, 0, platesFor(name, profile))
+    : E.platesFor(weight, profile.barWeight, platesFor(name, profile)));
   const num = (n) => String(Math.round(n * 100) / 100);
 
   /* ---------- The pictures, on a 300 x 130 field ---------------------------- */
@@ -145,5 +147,5 @@
     return a && `<svg viewBox="${implement === 'barbell' ? -20 : 20} -4 300 138" aria-hidden="true">${a}</svg>`;
   }
 
-  window.SBSGear = { glyph, small, large, plate, plateInk, platesOn, isTbar, installDefs };
+  window.SBSGear = { glyph, small, large, plate, plateInk, platesFor, platesOn, isTbar, installDefs };
 }());

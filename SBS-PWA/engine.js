@@ -770,7 +770,8 @@ function trainingMaxFromSingleAt8(single, singleAt8Pct = 0.9) {
    Barbell plate maths - a logging convenience, not part of SBS.
    -------------------------------------------------------------------------- */
 function platesFor(totalWeight, barWeight, available) {
-  let perSide = (totalWeight - barWeight) / 2;
+  const target = (totalWeight - barWeight) / 2;
+  let perSide = target;
   if (perSide < 0) return { ok: false, plates: [], leftover: totalWeight };
   const plates = [];
   for (const plate of [...available].sort((a, b) => b - a)) {
@@ -779,7 +780,26 @@ function platesFor(totalWeight, barWeight, available) {
       perSide -= plate;
     }
   }
-  return { ok: perSide < 1e-9, plates, leftover: Math.round(perSide * 100) / 100 };
+  if (perSide < 1e-9) return { ok: true, plates, leftover: 0 };
+  // Biggest first can miss: 20 from 15s and 10s is 10 + 10, not 15 with 5 left.
+  // So look for the fewest plates that make it, or the closest weight below it.
+  const cents = (v) => Math.round(v * 100);
+  const goal = Math.floor((target + 1e-9) * 100);
+  const sizes = [...available].filter((p) => cents(p) > 0).sort((a, b) => b - a);
+  const best = new Array(goal + 1).fill(null);
+  best[0] = { n: 0 };
+  let reach = 0;
+  for (let v = 1; v <= goal; v++) {
+    for (const p of sizes) {
+      const from = v >= cents(p) && best[v - cents(p)];
+      if (from && (!best[v] || from.n + 1 < best[v].n)) best[v] = { n: from.n + 1, p };
+    }
+    if (best[v]) reach = v;
+  }
+  const found = [];
+  for (let v = reach; v > 0; v -= cents(best[v].p)) found.push(best[v].p);
+  const leftover = Math.round((target - reach / 100) * 100) / 100;
+  return { ok: leftover < 0.005, plates: found.sort((a, b) => b - a), leftover };
 }
 
 /* --------------------------------------------------------------------------
@@ -1088,6 +1108,14 @@ function selfTest() {
   // Implements: the app's own loading model, not the workbook's.
   const inc = DEFAULT_INCREMENTS.kg;
   expect('Dumbbells step in whole kg, not plate fractions', inc.dumbbell, 2);
+  const side = (w, list) => { const r = platesFor(w, 20, list); return `${r.plates.join('+')}${r.ok ? '' : ` short ${r.leftover}`}`; };
+  const ALL = [25, 20, 15, 10, 5, 2.5, 1.25];
+  expect('Plates: biggest first', side(100, ALL), '25+15');
+  expect('Plates: without 15s', side(100, ALL.filter((p) => p !== 15)), '20+20');
+  expect('Plates: without 15s, small ones', side(55, ALL.filter((p) => p !== 15)), '10+5+2.5');
+  expect('Plates: biggest first would miss this one', side(60, [15, 10]), '10+10');
+  expect('Plates: the closest below', side(62.5, [25, 10, 5]), '10+10 short 1.25');
+  expect('Plates: nothing fits', side(22.5, [25, 10, 5]), ' short 1.25');
   expect('Increment falls back to the profile rounding', incrementFor('cable', { barbell: 2.5 }, 0.5), 0.5);
   expect('Increment prefers its own implement', incrementFor('dumbbell', inc, 0.5), 2);
   expect('A missing increment table still gives a usable step', incrementFor('barbell', null, 0), 2.5);

@@ -779,6 +779,7 @@ const ICONS = {
   today: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/></svg>',
   program: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>',
   progress: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16M5 15l4.5-4.5 3.5 3 6-6.5"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.4 3h3.2l.5 2.5 1.7 1 2.4-.9 1.6 2.8-1.9 1.6v2l1.9 1.6-1.6 2.8-2.4-.9-1.7 1-.5 2.5h-3.2l-.5-2.5-1.7-1-2.4.9-1.6-2.8L6.1 12v-2L4.2 8.4l1.6-2.8 2.4.9 1.7-1Z" transform="translate(0 1)"/><circle cx="12" cy="12" r="2.6"/></svg>',
   settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
   heart: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.3-9A5.2 5.2 0 0 1 12 6.1 5.2 5.2 0 0 1 21.3 12c-1.8 4.4-9.3 9-9.3 9Z"/></svg>',
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
@@ -1965,7 +1966,7 @@ function loadingNote(weight, implement, lower = false, name = '') {
 }
 
 /* How to make the weight being typed into the set editor, in one line. */
-function loadingDetail(weight, implement) {
+function loadingDetail(weight, implement, name) {
   const w = Number(weight) || 0;
   if (implement === 'dumbbell') {
     const step = E.incrementFor('dumbbell', state.profile.increments, state.profile.rounding);
@@ -1979,9 +1980,9 @@ function loadingDetail(weight, implement) {
       : `Pin at plate ${plan.pin}${plan.ok ? '' : ` (between plates: nearest ${fmtNum(plan.nearest)})`}`;
   }
   const bar = Number(state.profile.barWeight) || 0;
-  if (w <= bar) return 'Bar only';
-  const p = E.platesFor(w, bar, state.profile.plates);
-  return `Per side: ${p.plates.join(' + ') || '—'}${p.ok ? '' : ` (+${p.leftover} unloadable)`}`;
+  if (w <= bar && !G.isTbar(name)) return 'Bar only';
+  const p = G.platesOn(name, w, state.profile);
+  return `${G.isTbar(name) ? 'On the end' : 'Per side'}: ${p.plates.join(' + ') || '—'}${p.ok ? '' : ` (+${p.leftover} unloadable)`}`;
 }
 
 function completeLiftSet(o, weight, reps, rir) {
@@ -2170,6 +2171,7 @@ function openLiftSetSheet(o) {
       { label: `+${fmtNum(step * 2)}`, delta: step * 2 }
     ].filter(Boolean),
     loading: implementOf(liftId),
+    loadingName: plan.liftName,
     reps: logged.reps ?? (isRepOut ? null : prescribed.targetReps ?? null),
     targetReps: prescribed.targetReps,
     repOut: isRepOut ? { liftId, week, target: plan.effectiveRepOut } : null,
@@ -2597,7 +2599,7 @@ function openSetEditor(cfg) {
 
     function paint() {
       wOut.innerHTML = `${fmtNum(weight)}<small> ${esc(state.profile.units)}</small>`;
-      if (cfg.loading) platesLine.textContent = loadingDetail(weight, cfg.loading);
+      if (cfg.loading) platesLine.textContent = loadingDetail(weight, cfg.loading, cfg.loadingName);
       repBtns.forEach((b, i) => b.setAttribute('aria-pressed', reps === first + i ? 'true' : 'false'));
       if (cfg.repOut) {
         if (reps == null) {
@@ -4360,6 +4362,7 @@ function applyUnits(v) {
   state.profile.stackStep = E.DEFAULT_STACK_STEP[v === 'kg' ? 'kg' : 'lb'];
   state.profile.barWeight = v === 'kg' ? 20 : 45;
   state.profile.plates = v === 'kg' ? [25, 20, 15, 10, 5, 2.5, 1.25] : [45, 35, 25, 10, 5, 2.5];
+  delete state.profile.platesBy; // sizes in the other unit
   save();
   render();
 }
@@ -5681,22 +5684,9 @@ function renderSettings(root) {
     onChange: (v) => { state.profile.barWeight = v; save(); }
   })));
   gear.appendChild(el('div', 'eyebrow', 'Plate pairs you have'));
-  const plateRow = el('div', 'chip-row wrap');
-  const sizes = state.profile.units === 'kg' ? [25, 20, 15, 10, 5, 2.5, 1.25, 0.5] : [45, 35, 25, 10, 5, 2.5, 1.25];
-  for (const p of sizes) {
-    const on = state.profile.plates.includes(p);
-    const b = btn(`chip-btn${on ? ' on' : ''}`, fmtNum(p), () => {
-      const set = new Set(state.profile.plates);
-      if (on) set.delete(p); else set.add(p);
-      if (!set.size) return;
-      state.profile.plates = [...set].sort((a, b2) => b2 - a);
-      save();
-      render();
-    });
-    b.setAttribute('aria-pressed', String(on));
-    plateRow.appendChild(b);
-  }
-  gear.appendChild(plateRow);
+  gear.appendChild(plateToggles(null, render));
+  if (!sharedPlates()) gear.appendChild(el('div', 'card-note', 'Used by exercises without their own plates. Give an exercise its own with the gear in its plates view.'));
+  gear.appendChild(samePlatesSwitch(render));
   root.appendChild(gear);
 
   const strap = settingsCard('Heart rate');
@@ -6287,40 +6277,102 @@ function openStackSheet(weight, liftName) {
   });
 }
 
-/** What to put on the bar: the picture, the plates to fetch, and the sum. */
+const plateSizes = () => (state.profile.units === 'kg' ? [25, 20, 15, 10, 5, 2.5, 1.25, 0.5] : [45, 35, 25, 10, 5, 2.5, 1.25]);
+const sharedPlates = () => state.profile.platesShared !== false;
+
+/** Every plate size, lit when you have it. `name` edits that exercise's own set when sets are not shared. */
+function plateToggles(name, onChange) {
+  const own = name && !sharedPlates();
+  const have = own ? G.platesFor(name, state.profile) : state.profile.plates;
+  const row = el('div', 'plate-toggles');
+  for (const p of plateSizes()) {
+    const on = have.includes(p);
+    const b = btn('plate-toggle', null, () => {
+      const next = on ? have.filter((x) => x !== p) : [...have, p].sort((a, c) => c - a);
+      if (!next.length) { toast('Keep at least one plate', 2000); return; }
+      if (own) state.profile.platesBy = { ...(state.profile.platesBy || {}), [name]: next };
+      else state.profile.plates = next;
+      save();
+      onChange();
+    });
+    b.dataset.plate = p;
+    b.style.setProperty('--plate', G.plate(p, state.profile)[0]);
+    b.style.setProperty('--plate-ink', G.plateInk(p, state.profile));
+    b.innerHTML = `<i>${fmtNum(p)}</i>`;
+    b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-label', `${fmtWeight(p)} plates`);
+    row.appendChild(b);
+  }
+  return row;
+}
+
+function samePlatesSwitch(onChange) {
+  const on = sharedPlates();
+  return switchRow('Same plates for every barbell exercise',
+    on ? 'Turn this off if, say, your bench has other plates than your squat rack. You then pick plates per exercise.'
+      : 'Each exercise has its own plates. Turn this on to use one set for all of them.',
+    on, (v) => { state.profile.platesShared = v; save(); onChange(); });
+}
+
+/** What to put on the bar: the picture, the plates to fetch, and the sum. The gear picks which plates you have. */
 function openPlateSheet(weight, liftName) {
+  let setup = false;
   openSheet(`Plates · ${liftName}`, (panel) => {
-    const tbar = G.isTbar(liftName);
-    const bar = Number(state.profile.barWeight) || 0;
-    const { plates, ok, leftover } = G.platesOn(liftName, weight, state.profile);
-    const unit = state.profile.units;
-    const pic = el('div', 'load-pic');
-    pic.innerHTML = G.large('barbell', weight, state.profile, liftName);
-    panel.appendChild(pic);
-    if (!plates.length) {
-      panel.appendChild(el('div', 'sheet-lead', `Just the bar: ${fmtWeight(bar)}.`));
-    } else {
-      panel.appendChild(el('div', 'eyebrow', tbar ? 'On the loaded end' : 'On each side, biggest first'));
-      const list = el('div', 'plate-list');
-      for (const p of [...new Set(plates)]) {
-        const row = el('div', 'plate-row');
-        const [fill] = G.plate(p, state.profile);
-        row.innerHTML = `<i style="background:${fill}"></i><b>${plates.filter((x) => x === p).length} × ${fmtWeight(p)}</b>`;
-        list.appendChild(row);
+    const gear = btn('round-btn plate-gear', null, () => { setup = !setup; draw(); });
+    gear.innerHTML = ICONS.gear;
+    gear.setAttribute('aria-label', 'Choose the plates you have');
+    panel.querySelector('.sheet-head-pad').replaceWith(gear);
+    const box = el('div');
+    panel.appendChild(box);
+    const changed = () => { render(); draw(); };
+
+    function draw() {
+      const at = box.contains(document.activeElement) ? document.activeElement : null;
+      const focus = at && (at.dataset.plate ? `[data-plate="${at.dataset.plate}"]` : '.switch');
+      gear.setAttribute('aria-expanded', String(setup));
+      box.innerHTML = '';
+      const tbar = G.isTbar(liftName);
+      const bar = Number(state.profile.barWeight) || 0;
+      const { plates, ok } = G.platesOn(liftName, weight, state.profile);
+      const unit = state.profile.units;
+      const pic = el('div', 'load-pic');
+      pic.innerHTML = G.large('barbell', weight, state.profile, liftName);
+      box.appendChild(pic);
+      if (setup) {
+        const card = el('div', 'plate-setup');
+        card.appendChild(el('b', null, sharedPlates() ? 'Plates you have' : `Plates you have for ${liftName}`));
+        card.appendChild(el('span', 'muted small', 'Tap a plate to turn it off or on.'));
+        card.appendChild(plateToggles(liftName, changed));
+        card.appendChild(samePlatesSwitch(changed));
+        box.appendChild(card);
       }
-      panel.appendChild(list);
-      const side = plates.reduce((a, p) => a + p, 0);
-      panel.appendChild(el('div', 'card-note', tbar
-        ? `${fmtNum(side)} ${unit} of plates. The bar is not counted.`
-        : `${fmtNum(bar)} ${unit} bar + 2 × ${fmtNum(side)} ${unit} = ${fmtWeight(bar + side * 2)}.`));
+      if (!ok) {
+        const warn = el('div', 'notice warn');
+        warn.textContent = weight < bar && !tbar
+          ? `${fmtWeight(weight)} is lighter than your ${fmtWeight(bar)} bar.`
+          : `Your plates can't make ${fmtWeight(weight)}. This is the closest below it.`;
+        box.appendChild(warn);
+      }
+      if (!plates.length) {
+        box.appendChild(el('div', 'sheet-lead', tbar ? 'No plates.' : `Just the bar: ${fmtWeight(bar)}.`));
+      } else {
+        box.appendChild(el('div', 'eyebrow', tbar ? 'On the loaded end' : 'On each side, biggest first'));
+        const list = el('div', 'plate-list');
+        for (const p of [...new Set(plates)]) {
+          const row = el('div', 'plate-row');
+          const [fill] = G.plate(p, state.profile);
+          row.innerHTML = `<i style="background:${fill}"></i><b>${plates.filter((x) => x === p).length} × ${fmtWeight(p)}</b>`;
+          list.appendChild(row);
+        }
+        box.appendChild(list);
+        const side = plates.reduce((a, p) => a + p, 0);
+        box.appendChild(el('div', 'card-note', tbar
+          ? `${fmtNum(side)} ${unit} of plates. The bar is not counted.`
+          : `${fmtNum(bar)} ${unit} bar + 2 × ${fmtNum(side)} ${unit} = ${fmtWeight(bar + side * 2)}.`));
+      }
+      if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
     }
-    if (!ok) {
-      const warn = el('div', 'notice warn');
-      warn.textContent = weight < bar && !tbar
-        ? `${fmtWeight(weight)} is lighter than your ${fmtWeight(bar)} bar.`
-        : `Your plates can't make ${fmtWeight(weight)}. This is the closest below it.`;
-      panel.appendChild(warn);
-    }
+    draw();
   });
 }
 
