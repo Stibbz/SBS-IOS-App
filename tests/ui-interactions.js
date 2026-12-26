@@ -296,6 +296,30 @@ const ok = (cond, label) => {
       ok(!p.errors.length, `No page errors ${p.errors}`);
     },
 
+    async plates() {
+      const p = await open(phone);
+      await p.click('.ux-load');
+      await settle(p);
+      const sheet = () => p.textContent('.sheet');
+      ok(await p.locator('.plate-toggle').count() === 0, 'The plate choice waits behind the gear');
+      await p.click('.plate-gear');
+      ok(await p.locator('.plate-toggle').count() === 8 && await p.locator('.sheet .switch[aria-checked="true"]').count() === 1, 'The gear lists every plate, shared by default');
+      await p.click('[data-plate="15"]');
+      ok(/1 × 10 kg.*1 × 5 kg.*1 × 2\.5 kg/s.test(await sheet()) && !/× 15 kg/.test(await sheet()), 'Without 15s the bar is loaded another way');
+      ok(/10 \+ 5 \+ 2\.5 per side/.test(await p.textContent('.ux-load')), 'and the page behind follows');
+      const has = (n) => p.evaluate((x) => G.platesFor(x, state.profile).includes(15), n);
+      ok(!await has('Squat'), 'Every barbell exercise follows');
+      await p.click('.sheet .switch');
+      await p.click('[data-plate="15"]');
+      ok(await has('Bench Press') && !await has('Squat'), 'With the switch off, the choice is for this exercise only');
+      await p.click('.sheet .switch');
+      ok(!await has('Bench Press'), 'Switched on again, all use the shared set');
+      for (const n of [20, 10, 5, 2.5, 1.25, 25]) await p.click(`[data-plate="${n}"]`);
+      ok(await p.evaluate(() => state.profile.plates.length) === 1, 'At least one plate stays');
+      ok(/can't make 55 kg|closest below/.test(await sheet()), 'A weight they cannot make is flagged');
+      ok(!p.errors.length, `No page errors ${p.errors}`);
+    },
+
     async warmup() {
       const p = await open(phone);
       await tap(p, '.next-card .cta');
