@@ -13,7 +13,7 @@
 // v43 per-implement loading (dumbbell and stack graphics).
 // v44 implement drawings in avatars; accessories draw their loading.
 // v45 the new design trial (ux.js, ux.css). v46 it is the design; gear.js drawings.
-const CACHE = 'sbs-hypertrophy-v52';
+const CACHE = 'sbs-hypertrophy-v53';
 const SHELL = [
   './',
   './index.html',

@@ -100,6 +100,20 @@ html:root .val.static { height: auto; background: none; font-size: 0.95rem; text
 .warm-head .link-btn { min-height: 44px; }
 .warm-ok { display: inline-grid; color: var(--done); }
 .warm-ok svg { width: 18px; height: 18px; }
+.section-row .link-btn + .link-btn { margin-left: 4px; }
+.section-row .section-title { margin-right: auto; }
+.order-row { display: flex; align-items: center; gap: 10px; min-height: 60px; border-radius: 12px; background: var(--surface); }
+.order-row .grow { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.order-row:nth-child(4):not(:last-child) { margin-bottom: 14px; }
+.order-row:nth-child(4):not(:last-child)::after { content: ""; position: absolute; left: 0; right: 0; bottom: -8px; border-bottom: 1px dashed var(--ink-faint); }
+.order-row { position: relative; }
+.order-row.lifting { z-index: 2; background: var(--raised-2); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.order-row.lifting::after { display: none; }
+.order-grip { display: grid; place-items: center; width: 40px; height: 56px; color: var(--ink-dim); cursor: grab; touch-action: none; }
+.order-grip svg { width: 20px; height: 20px; }
+.order-row .round-btn:disabled { opacity: 0.3; }
+.order-up svg { transform: rotate(180deg); }
+.order-row .round-btn svg { width: 16px; height: 16px; }
 .plate-gear[aria-expanded="true"] { background: var(--ink); color: var(--bg); }
 .plate-gear svg { width: 22px; height: 22px; }
 .plate-setup { margin-bottom: 16px; padding: 14px 16px 4px; border-radius: var(--r-lg); background: var(--raised); }

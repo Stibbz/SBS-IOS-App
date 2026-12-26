@@ -3373,13 +3373,14 @@ function renderHome(root) {
   root.appendChild(cyc);
 
   // Training maxes
-  const lifts = E.MAIN_SLOTS.filter((s) => Number(state.config.lifts[s.id]?.startTm) > 0);
+  const lifts = trackedLifts();
   if (lifts.length) {
     const row = el('div', 'section-row');
     row.appendChild(el('h2', 'section-title', 'Training maxes'));
-    row.appendChild(btn('link-btn', 'See all', () => { view = 'progress'; render(); window.scrollTo(0, 0); }));
+    if (lifts.length > 1) row.appendChild(btn('link-btn', 'Reorder', openLiftOrderSheet));
+    row.appendChild(btn('link-btn', lifts.length > HOME_GRAPHS ? `All ${lifts.length}` : 'See all', () => { view = 'progress'; render(); window.scrollTo(0, 0); }));
     root.appendChild(row);
-    root.appendChild(insightGrid(lifts));
+    root.appendChild(insightGrid(lifts.slice(0, HOME_GRAPHS)));
   }
 
   // Recent workouts
@@ -3938,10 +3939,92 @@ function liftSeries(liftId) {
   return { series, nowWeek, start, now, changePct: start ? ((now - start) / start) * 100 : 0 };
 }
 
+/** The lifts you picked in setup, in your own order. Newly added ones go last. */
+const HOME_GRAPHS = 4;
+function trackedLifts() {
+  const order = state.config.liftOrder || [];
+  const at = (id) => (order.includes(id) ? order.indexOf(id) : order.length);
+  return E.allSlots().filter((s) => Number(state.config.lifts[s.id]?.startTm) > 0)
+    .sort((a, b) => at(a.id) - at(b.id));
+}
+
+/** Drag by the handle, or use the arrows. The first few are the ones Home shows. */
+function openLiftOrderSheet() {
+  openSheet('Order of the graphs', (panel) => {
+    let ids = trackedLifts().map((s) => s.id);
+    if (ids.length > HOME_GRAPHS) panel.appendChild(el('div', 'sheet-lead', `The first ${HOME_GRAPHS} show on Home. All of them are under Progress.`));
+    const list = el('div', 'order-list');
+    panel.appendChild(list);
+    const keep = () => { state.config.liftOrder = ids; save(); render(); };
+    const read = () => [...list.children].map((n) => n.dataset.lift);
+
+    function draw(focus) {
+      list.innerHTML = '';
+      ids.forEach((id, i) => {
+        const name = state.config.lifts[id].name;
+        const row = el('div', 'order-row');
+        row.dataset.lift = id;
+        const grip = el('span', 'order-grip');
+        grip.innerHTML = ICONS.grip;
+        grip.setAttribute('aria-hidden', 'true');
+        row.append(grip, avatar(name, LIFT_COLOR[id] || 'blue', 0, 'small', implementOf(id)), el('b', 'grow', name));
+        for (const [by, label] of [[-1, 'up'], [1, 'down']]) {
+          const b = btn(`round-btn order-${label}`, null, () => {
+            ids.splice(i + by, 0, ids.splice(i, 1)[0]);
+            keep();
+            draw([id, label]);
+            say(`${name}, place ${i + by + 1} of ${ids.length}`);
+          });
+          b.innerHTML = ICONS.chevron;
+          b.disabled = !ids[i + by];
+          b.setAttribute('aria-label', `Move ${name} ${label}`);
+          row.appendChild(b);
+        }
+        list.appendChild(row);
+      });
+      if (focus) {
+        const row = list.querySelector(`[data-lift="${focus[0]}"]`);
+        (row.querySelector(`.order-${focus[1]}:not(:disabled)`) || row.querySelector('button:not(:disabled)')).focus({ preventScroll: true });
+      }
+    }
+
+    list.addEventListener('pointerdown', (ev) => {
+      const row = ev.target.closest('.order-grip')?.parentNode;
+      if (!row || ev.button) return;
+      ev.preventDefault();
+      let y = ev.clientY;
+      row.classList.add('lifting');
+      const move = (e) => {
+        const prev = row.previousElementSibling, next = row.nextElementSibling;
+        const mid = (n) => { const r = n.getBoundingClientRect(); return r.top + r.height / 2; };
+        const swap = prev && e.clientY < mid(prev) ? () => prev.before(row) : next && e.clientY > mid(next) ? () => next.after(row) : null;
+        if (swap) {
+          const before = row.offsetTop;
+          swap();
+          y += row.offsetTop - before;
+        }
+        row.style.transform = `translateY(${e.clientY - y}px)`;
+      };
+      const end = () => {
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', end);
+        document.removeEventListener('pointercancel', end);
+        ids = read();
+        keep();
+        draw();
+      };
+      document.addEventListener('pointermove', move);
+      document.addEventListener('pointerup', end);
+      document.addEventListener('pointercancel', end);
+    });
+    draw();
+  });
+}
+
 function renderProgress(root) {
   header(root, { eyebrow: 'Training max by week', title: 'Progress' });
 
-  const lifts = E.allSlots().filter((slot) => Number(state.config.lifts[slot.id]?.startTm) > 0);
+  const lifts = trackedLifts();
   const anyData = lifts.some((slot) => lastLoggedWeek(slot.id));
   if (!anyData) {
     const card = el('section', 'card');
@@ -3964,7 +4047,10 @@ function renderProgress(root) {
   }
   root.appendChild(summary);
 
-  root.appendChild(el('h2', 'section-title', 'Insights'));
+  const head = el('div', 'section-row');
+  head.appendChild(el('h2', 'section-title', 'Training maxes'));
+  if (lifts.length > 1) head.appendChild(btn('link-btn', 'Reorder', openLiftOrderSheet));
+  root.appendChild(head);
   root.appendChild(insightGrid(lifts));
 }
 

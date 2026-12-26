@@ -320,6 +320,33 @@ const ok = (cond, label) => {
       ok(!p.errors.length, `No page errors ${p.errors}`);
     },
 
+    async order() {
+      const p = await open(phone);
+      const names = () => p.locator('.insight-title').allTextContents();
+      const picked = await p.evaluate(() => trackedLifts().length);
+      const first = await names();
+      ok(first.length === 4 && picked === 10, 'Home shows four of the lifts picked in setup');
+      await tap(p, '.section-row .link-btn:text("Reorder")');
+      await settle(p);
+      ok(await p.locator('.order-row').count() === picked, 'The order sheet lists them all');
+      await p.locator('.order-row >> nth=1 >> .order-up').click();
+      ok((await names())[0] === first[1] && (await names())[1] === first[0], 'An arrow moves one up');
+      const from = await p.locator('.order-row >> nth=5 >> .order-grip').boundingBox();
+      const to = await p.locator('.order-row >> nth=0').boundingBox();
+      const moved = await p.locator('.order-row >> nth=5 >> b').textContent();
+      await p.mouse.move(from.x + 20, from.y + 28);
+      await p.mouse.down();
+      await p.mouse.move(from.x + 20, to.y + 100, { steps: 12 });
+      await p.mouse.move(from.x + 20, to.y + 4, { steps: 8 });
+      await p.mouse.up();
+      ok((await names())[0] === moved, 'Dragging takes a lift to the top, and onto Home');
+      await p.keyboard.press('Escape');
+      await settle(p);
+      await p.evaluate(() => { view = 'progress'; render(); });
+      ok((await names()).length === picked && (await names())[0] === moved, 'Progress keeps the same order');
+      ok(!p.errors.length, `No page errors ${p.errors}`);
+    },
+
     async warmup() {
       const p = await open(phone);
       await tap(p, '.next-card .cta');
