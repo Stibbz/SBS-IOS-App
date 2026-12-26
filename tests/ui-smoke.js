@@ -88,7 +88,7 @@ const ok = (cond, label) => {
   ok(await page.locator('.balance-row').count() === 8, 'Program page shows the weekly muscle balance');
 
   await home();
-  await page.locator('.link-btn', { hasText: /^All \d/ }).click();
+  await page.locator('.link-btn', { hasText: /^All \d/ }).last().click();
   ok((await text('h1')) === 'Past workouts', 'Workouts list opens');
 
   // Deload week next
