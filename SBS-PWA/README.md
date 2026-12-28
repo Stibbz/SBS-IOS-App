@@ -152,6 +152,7 @@ the workbook's behaviour exactly.
 | `sync.js` | IndexedDB cache, outbox and sync with the server |
 | `app.js` | State, rendering, rest timer |
 | `gear.js` | Drawings of what each exercise is loaded with: avatars, set rows, Home |
+| `week0.js` | The getting-started workout before week 1: stop rule, gauge sets, starting maxes |
 | `ux.js`, `ux.css` | Navigation, pinned log button, desktop layout, search, motion |
 | `styles.css` | Dark, large-target, one-handed layout |
 | `sw.js` | Offline cache. **Bump `CACHE` when you change a file.** |

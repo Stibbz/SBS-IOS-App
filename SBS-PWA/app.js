@@ -809,6 +809,7 @@ function render() {
   // whisk the screen away mid-entry.
   if (!isConfigured() || !state.cycle.startedOn) {
     if (store.status().firstSync && !setupAnyway) renderFirstSync(root);
+    else if (view === 'week0') renderWeek0(root);
     else renderSetup(root);
     $('#nav').classList.add('hidden');
     renderRestBar();
@@ -818,6 +819,7 @@ function render() {
   if (!['today', 'exercise'].includes(view) || !isFixing(currentWeek(), activeDay)) fixingPast = null;
 
   if (view === 'home') renderHome(root);
+  else if (view === 'week0') renderWeek0(root);
   else if (view === 'summary') renderSummary(root);
   else if (view === 'lift') renderLiftDetail(root);
   else if (view === 'history') renderHistory(root);
@@ -855,7 +857,7 @@ function renderNav() {
     const b = btn(null, null, () => { view = id; primeAudio(); render(); window.scrollTo(0, 0); });
     b.innerHTML = icon + `<span>${label}</span>`;
     const here = view === id
-      || (id === 'home' && ['today', 'exercise', 'summary', 'history'].includes(view))
+      || (id === 'home' && ['week0', 'today', 'exercise', 'summary', 'history'].includes(view))
       || (id === 'progress' && view === 'lift');
     b.setAttribute('aria-current', here ? 'page' : 'false');
     nav.appendChild(b);
@@ -1135,6 +1137,7 @@ function advanceWorkout(week, dayIndex) {
 /** Centre button: straight to the next set of the workout that is due. */
 function continueWorkout() {
   primeAudio();
+  if (week0Active()) { openWeek0(); return; }
   // Already on a workout day: carry on with that one.
   let week = currentWeek();
   let dayIndex = activeDay;
@@ -2629,7 +2632,9 @@ function openSetEditor(cfg) {
       }
       if (cfg.rir) {
         rirBtns.forEach((b, i) => b.setAttribute('aria-pressed', rir === i ? 'true' : 'false'));
-        if (rir == null) {
+        if (cfg.rir.preview) {
+          preview.innerHTML = cfg.rir.preview(rir);
+        } else if (rir == null) {
           preview.innerHTML = '<span class="delta flat">?</span><div><b>How many more could you have done?</b><span>It sets next week\'s training max.</span></div>';
         } else {
           const tm = trainingMax(cfg.rir.liftId, cfg.rir.week);
@@ -2641,7 +2646,7 @@ function openSetEditor(cfg) {
       }
       const action = cfg.done ? 'Save' : 'Log';
       const needRir = cfg.rir && rir == null;
-      logBtn.textContent = reps == null ? 'Pick reps' : needRir ? 'Rate the reps left' : `${action} ${fmtNum(weight)} × ${reps}${cfg.rir ? ` @ ${rir} RIR` : ''}`;
+      logBtn.textContent = reps == null ? 'Pick reps' : needRir ? 'Rate the reps left' : `${action} ${fmtNum(weight)} × ${reps}${cfg.rir ? `${cfg.rir.unit ? `, ${rir} ${cfg.rir.unit}` : ` @ ${rir} RIR`}` : ''}`;
       logBtn.disabled = reps == null || needRir;
     }
     paint();
@@ -3365,6 +3370,9 @@ function renderHome(root) {
   const noBackup = backupWarning();
   if (noBackup) root.appendChild(el('div', 'notice warn', noBackup));
 
+  const week0 = week0Card();
+  if (week0) root.appendChild(week0);
+
   // What's next, and when
   const card = el('section', 'card next-card');
   if (!next) {
@@ -3473,6 +3481,12 @@ function renderHome(root) {
     root.appendChild(head);
     root.appendChild(workoutList(recent.slice(0, 5)));
   }
+  // Week 0 is outside the program's weeks, so it has its own way back.
+  if (!week0 && week0Started()) {
+    const row = btn('list-row card', null, openWeek0);
+    row.innerHTML = `<span class="grow"><b>Getting started</b><span>Week 0</span></span><span class="list-chev">${ICONS.next}</span>`;
+    root.appendChild(row);
+  }
 }
 
 /** Every past workout with something logged, newest first. The active one is not history yet. */
@@ -3480,7 +3494,7 @@ function loggedWorkouts() {
   const out = [];
   const a = activeWorkout();
   for (const { session: s, week: wk, dayIndex: d } of cycleSessions()) {
-    if (!days()[d] || !sessionStarted(wk, d) || (a && a.week === wk && a.dayIndex === d)) continue;
+    if (wk < 1 || !days()[d] || !sessionStarted(wk, d) || (a && a.week === wk && a.dayIndex === d)) continue;
     out.push({ week: wk, dayIndex: d, at: sessionTime(s) || 0 });
   }
   return out.sort((a, b) => (b.week - a.week) || (b.dayIndex - a.dayIndex));
@@ -4300,7 +4314,7 @@ function programLifts() {
 function cycleReview() {
   let workouts = 0, sets = 0, volume = 0, weeks = 0, first = null, last = null;
   for (const c of cycleSessions()) {
-    if (!days()[c.dayIndex]) continue;
+    if (c.week < 1 || !days()[c.dayIndex]) continue;
     const st = summariseSessionOf(c.session);
     if (!st.setsDone) continue;
     if (sessionDone(c.week, c.dayIndex)) workouts++;
@@ -5701,6 +5715,8 @@ function renderSetup(root) {
   root.appendChild(dots);
 
   if (setupStep === 0) {
+    const week0 = week0Card();
+    if (week0) root.appendChild(week0);
     root.appendChild(programCard('Program'));
     root.appendChild(el('div', 'notice info', 'Pick how many days a week you train. Full body trains each lift pattern on more days, which SBS finds slightly better; '
       + 'lower frequency is the same program with fewer patterns per day.'));

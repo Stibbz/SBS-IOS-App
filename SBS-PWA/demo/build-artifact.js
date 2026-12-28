@@ -35,7 +35,7 @@ html = html
   .replace('<link rel="stylesheet" href="./ux.css">', `<style>\n${read('ux.css')}\n</style>`)
   .replace('<title>SBS Hypertrophy</title>', '<title>SBS Hypertrophy · demo</title>');
 
-for (const f of ['engine.js', 'gear.js', 'hrm.js', 'sync.js', 'app.js', 'ux.js']) {
+for (const f of ['engine.js', 'gear.js', 'hrm.js', 'sync.js', 'week0.js', 'app.js', 'ux.js']) {
   const tag = `<script src="./${f}"></script>`;
   if (!html.includes(tag)) throw new Error(`missing ${tag}`);
   let code = script(read(f));

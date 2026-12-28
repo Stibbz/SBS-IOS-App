@@ -355,3 +355,12 @@ html:root .sheet-head { touch-action: none; }
 @media (min-width: 640px) and (max-width: 999px) {
   html:root #app { max-width: 640px; }
 }
+
+/* ---------- Week 0 ------------------------------------------------------- */
+.week0-rules p { margin: 6px 0 0; line-height: 1.45; color: var(--ink-dim); }
+.week0-rules summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; color: var(--ink); }
+.week0-rules summary::after { content: "+"; margin-left: auto; font-size: 1.3rem; color: var(--ink-dim); }
+.week0-rules details[open] summary::after { content: "−"; }
+.week0-rules ul { margin: 0; padding-left: 18px; display: grid; gap: 8px; line-height: 1.4; color: var(--ink-dim); }
+.week0-rules a { color: var(--ink); }
+.week0-results .list-row .grow span { display: block; }

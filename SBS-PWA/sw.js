@@ -14,7 +14,8 @@
 // v44 implement drawings in avatars; accessories draw their loading.
 // v45 the new design trial (ux.js, ux.css). v46 it is the design; gear.js drawings.
 // v54 a new device waits for its log instead of offering setup.
-const CACHE = 'sbs-hypertrophy-v55';
+// v56 the week 0 workout (week0.js).
+const CACHE = 'sbs-hypertrophy-v56';
 const SHELL = [
   './',
   './index.html',
@@ -23,6 +24,7 @@ const SHELL = [
   './gear.js',
   './hrm.js',
   './sync.js',
+  './week0.js',
   './app.js',
   './ux.css',
   './ux.js',
