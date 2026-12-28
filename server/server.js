@@ -432,15 +432,37 @@ function restore(user, id, rev, device) {
    VACUUM INTO writes a clean, consistent copy without stopping the server.
    -------------------------------------------------------------------------- */
 
+let backupFailed = false;
+
+/** When the newest backup file was written, or null if there is none. */
+function lastBackupAt() {
+  try {
+    const times = fs.readdirSync(BACKUP_DIR)
+      .filter((f) => f.startsWith('sbs-') && f.endsWith('.db'))
+      .map((f) => fs.statSync(path.join(BACKUP_DIR, f)).mtimeMs);
+    return times.length ? Math.round(Math.max(...times)) : null;
+  } catch { return null; }
+}
+
+/** What the app needs to warn the owner that backups have stopped. */
+const backupStatus = () => ({ at: lastBackupAt(), failed: backupFailed });
+
 function backup() {
   const stamp = new Date().toISOString().slice(0, 10);
   const target = path.join(BACKUP_DIR, `sbs-${stamp}.db`);
+  // Written beside the old copy and swapped in, so a failed run never costs
+  // the good backup already there.
+  const partial = `${target}.part`;
   try {
-    if (fs.existsSync(target)) fs.rmSync(target);
-    db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    fs.rmSync(partial, { force: true });
+    db.exec(`VACUUM INTO '${partial.replace(/'/g, "''")}'`);
+    fs.renameSync(partial, target);
+    backupFailed = false;
     pruneBackups();
     return target;
   } catch (err) {
+    backupFailed = true;
     console.error('[backup] failed:', err.message);
     return null;
   }
@@ -474,7 +496,9 @@ const MIME = {
 };
 
 function serveStatic(req, res, urlPath) {
-  const rel = decodeURIComponent(urlPath === '/' ? '/index.html' : urlPath);
+  let rel;
+  try { rel = decodeURIComponent(urlPath === '/' ? '/index.html' : urlPath); } catch { rel = '\0'; }
+  if (rel.includes('\0')) throw new HttpError(400, 'bad address');
   const full = path.join(WEB_DIR, rel);
 
   // Refuse anything that escapes the web root.
@@ -535,8 +559,6 @@ function readBody(req) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-
   // The native app runs from capacitor://localhost, so it is cross-origin.
   // There is no auth to protect, and this is LAN-only, so allow anything.
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -545,6 +567,11 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
 
   try {
+    // Inside the try: some addresses ("//") cannot be parsed, and an error
+    // thrown out here would take the whole server down.
+    let url;
+    try { url = new URL(req.url, 'http://localhost'); } catch { throw new HttpError(400, 'bad address'); }
+
     if (url.pathname === '/api/health') {
       const count = db.prepare('SELECT COUNT(*) AS n FROM user_docs').get().n;
       return send(res, 200, { ok: true, rev: currentRev(), docs: count });
@@ -569,7 +596,10 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (url.pathname === '/api/pull' && req.method === 'GET') {
-        return send(res, 200, { ...pull(user.id, Number(url.searchParams.get('since')) || 0), user: user.id, mode: user.mode });
+        const out = { ...pull(user.id, Number(url.searchParams.get('since')) || 0), user: user.id, mode: user.mode };
+        // Only the owner can do anything about a backup, so only the owner hears of it.
+        if (user.id === 'default') out.backup = backupStatus();
+        return send(res, 200, out);
       }
 
       if (url.pathname === '/api/push' && req.method === 'POST') {
@@ -626,8 +656,12 @@ server.listen(PORT, () => {
   backup();
 });
 
-// Daily backup while the process is up.
-setInterval(backup, 24 * 60 * 60 * 1000).unref();
+// Daily backup while the process is up. Checked hourly, so a failed one is
+// tried again within the hour rather than the next day.
+const BACKUP_EVERY_MS = 24 * 60 * 60 * 1000;
+setInterval(() => {
+  if (backupFailed || Date.now() - (lastBackupAt() || 0) >= BACKUP_EVERY_MS) backup();
+}, 60 * 60 * 1000).unref();
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {

@@ -39,6 +39,10 @@ The one cost of merging: a set cleared on one device while the other device stil
 can come back after a conflict. Logged data is never lost; at worst a set needs clearing
 twice.
 
+**A device that has never synced pulls before it pushes.** Until that first pull is in, it
+shows "Loading your log" (or "Sign in") rather than setup, and any settings made without
+the server give way to the ones found there. Blank settings can't replace real ones.
+
 A monotonic `rev` counter lets clients pull only what changed since they last looked.
 
 `node tests/data-loss.js` tries to lose a set every way the plan lists (two devices,
@@ -51,7 +55,7 @@ browser killed straight after a tap (needs Playwright; not run in CI).
 | Endpoint | Does |
 | --- | --- |
 | `GET /api/health` | `{ ok, rev, docs }` |
-| `GET /api/pull?since=<rev>` | Documents changed after `rev` |
+| `GET /api/pull?since=<rev>` | Documents changed after `rev`; for the owner also `backup: { at, failed }` |
 | `POST /api/push` | `{ device, docs: [{id, body, updatedAt, baseRev}] }` → `{ rev, applied: [{id, rev}], merged: [{id, body, updatedAt, rev}], rejected }` (rejected only for bad ids) |
 | `GET /api/history?id=<doc>` | `{ current, versions: [{rev, updatedAt, device, replacedAt, sets, finished}] }` |
 | `POST /api/restore` | `{ id, rev, device }` → the old copy becomes current; the replaced one is kept |
@@ -68,6 +72,9 @@ The database lives at `/data/sbs.db` in the container, bind-mounted to `server/d
 hours, keeping the last 14. That protects against corruption, not against losing the
 disk, so copy `backups/` to another machine too (a nightly `rsync` or your existing backup
 tool). Copy the `backups/` files, not the live `sbs.db`, which may be mid-write.
+
+A failed backup leaves the previous one in place and is tried again within the hour. The
+owner sees a warning on Home when a backup failed or the last good one is over two days old.
 
 WAL mode is on, so an ungraceful container kill does not corrupt the database.
 

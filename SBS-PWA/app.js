@@ -808,7 +808,8 @@ function render() {
   // Setup stays up until "Start week 1", so setting the first max does not
   // whisk the screen away mid-entry.
   if (!isConfigured() || !state.cycle.startedOn) {
-    renderSetup(root);
+    if (store.status().firstSync && !setupAnyway) renderFirstSync(root);
+    else renderSetup(root);
     $('#nav').classList.add('hidden');
     renderRestBar();
     return;
@@ -3284,6 +3285,8 @@ function renderHome(root) {
   });
   const unsent = unsentWarning();
   if (unsent) root.appendChild(el('div', 'notice warn', unsent));
+  const noBackup = backupWarning();
+  if (noBackup) root.appendChild(el('div', 'notice warn', noBackup));
 
   // What's next, and when
   const card = el('section', 'card next-card');
@@ -5569,6 +5572,38 @@ function chooseProgram(id) {
   render();
 }
 
+/*
+ * A device that has never synced can't tell "new user" from "log not here
+ * yet", so it says what it is waiting for instead of offering setup. Setup
+ * without the server stays possible; if the server turns out to have a log,
+ * that one wins.
+ */
+let setupAnyway = false;
+function renderFirstSync(root) {
+  const s = store.status();
+  const trouble = s.syncing ? null : s.needsSignIn ? 'auth' : !s.online ? 'offline' : s.error ? 'server' : null;
+  const head = el('div', 'page-head setup');
+  head.appendChild(el('h1', null, trouble === 'auth' ? 'Sign in to get your log'
+    : trouble ? 'Your log isn\'t here yet' : 'Loading your log…'));
+  root.appendChild(head);
+  const card = el('section', 'card first-sync');
+  card.setAttribute('role', 'status');
+  card.appendChild(el('div', 'card-note', trouble === 'auth'
+    ? 'You\'re signed out. Whatever you logged before is safe on the server.'
+    : trouble === 'offline' ? 'The server can\'t be reached. Your workouts and settings load as soon as it can.'
+      : trouble ? `The server had a problem: ${s.error}` : 'Getting your workouts and settings from the server.'));
+  if (trouble === 'auth') card.appendChild(btn('btn primary block', 'Sign in', signIn));
+  else if (trouble) card.appendChild(btn('btn primary block', 'Try again', () => { store.sync().catch(() => {}); }));
+  if (trouble) {
+    card.appendChild(btn('btn ghost block', 'Set up without it', () => {
+      openConfirmSheet('Set up without the server?',
+        'Only for a first start. If the server already has a log for you, its settings replace what you fill in here.',
+        () => { setupAnyway = true; render(); }, 'Set up');
+    }));
+  }
+  root.appendChild(card);
+}
+
 let setupStep = 0;
 const SETUP_STEPS = ['Program and week', 'Lifts and maxes', 'Arrange your week', 'Check and start'];
 
@@ -5895,6 +5930,16 @@ function unsentWarning() {
     + ' Keep this phone\'s data until they do.';
 }
 
+/** The server's daily backup failed or is two days old: the owner should hear it here, not find it in a log. */
+function backupWarning() {
+  const b = store.status().backup;
+  if (!b) return null;
+  if (!b.failed && b.at && Date.now() - b.at < 48 * 60 * 60 * 1000) return null;
+  return `The server's backup ${b.failed ? 'failed' : 'has stopped'}. `
+    + `${b.at ? `The last good one was ${relativeTime(b.at)}.` : 'There is no good backup.'} `
+    + 'Your log itself is fine. Check the server\'s disk space and its log.';
+}
+
 function relativeTime(ts) {
   if (!ts) return 'never';
   const secs = Math.round((Date.now() - ts) / 1000);
@@ -5926,9 +5971,13 @@ let remotePending = false;
  */
 function afterRemoteChange() {
   if ($('#sheet').classList.contains('open')) {
-    remotePending = true;
-    renderSyncIndicator();
-    return;
+    // A first pull replaces the blank state under the sheet, so the sheet goes with it.
+    if (store.adopting) closeSheet();
+    else {
+      remotePending = true;
+      renderSyncIndicator();
+      return;
+    }
   }
   remotePending = false;
   if (saveTimer) {
@@ -5995,6 +6044,10 @@ function renderSyncCard() {
     result.textContent = 'Not set. This device is the only copy of your data.';
   }
   card.appendChild(result);
+  if (s.backup) {
+    const warning = backupWarning();
+    card.appendChild(el('div', `card-note${warning ? ' warn-text' : ''}`, warning || `Last server backup ${relativeTime(s.backup.at)}`));
+  }
 
   const row = el('div', 'btn-row');
   const test = btn('btn ghost', 'Test', async () => {
@@ -6287,10 +6340,14 @@ function openRestoreSheet() {
           : { docs: window.SBSStore.stateToDocs({ ...defaultState(), ...parsed }) };
         // Anything not yet saved goes in first, so the import lands on top of it.
         await flushSave();
-        await store.importAll(payload);
+        const { restored, skipped } = await store.importAll(payload);
         closeSheet();
         afterRemoteChange();
         store.sync().then(afterRemoteChange).catch(() => {});
+        if (skipped) {
+          alertSheet('Restored in part', `${restored} item${restored === 1 ? '' : 's'} restored. `
+            + `${skipped} had a name this app doesn't know and ${skipped === 1 ? 'was' : 'were'} left out. Keep the file.`);
+        }
       } catch (err) {
         alertSheet('Could not restore', 'That does not look like data from this app. Nothing was changed.');
       }
@@ -6744,6 +6801,8 @@ async function boot() {
 /** Update just the sync pill, so a background sync does not redraw the page
  *  under someone's thumb mid-set. */
 function renderSyncIndicator() {
+  // The waiting screen has no pill; it changes as a whole.
+  if ($('.first-sync')) { if (!$('#sheet').classList.contains('open')) render(); return; }
   const pill = $('.topbar .sync-pill');
   if (!pill) return;
   const sum = syncSummary();

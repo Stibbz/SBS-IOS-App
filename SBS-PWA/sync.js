@@ -256,8 +256,15 @@ const RETRY_DELAYS = [3_000, 10_000, 30_000];
    Store
    -------------------------------------------------------------------------- */
 
+/** Settings somebody actually filled in, as opposed to the blank ones a new device starts with. */
+const isSetUp = (config) => !!config?.cycle?.startedOn
+  || Object.values(config?.config?.lifts || {}).some((l) => Number(l?.startTm) > 0);
+
 class Store {
   constructor() {
+    this._epoch = 0;            // goes up with every reset, so a sync begun before it is dropped
+    this.adopting = false;      // true while the app takes in a first pull
+    this.backup = null;         // { at, failed }: the server's backups, told to the owner only
     this.profile = currentProfile();
     this.user = null;           // who the server said this log belongs to
     this.db = null;
@@ -288,6 +295,9 @@ class Store {
       // The oldest change not yet on the server, so the app can warn when one waits too long.
       pendingSince: pending ? Math.min(...dirty.map((d) => Number(d.updatedAt) || Date.now())) : null,
       configured: !!this.serverUrl,
+      // Never synced: what is on this device says nothing about what the server holds.
+      firstSync: !!this.serverUrl && !this.lastSyncAt,
+      backup: this.backup,
       // navigator.onLine is optimistic, especially on iOS: trust a failed
       // request over it.
       online: navigator.onLine && this.errorKind !== 'offline',
@@ -480,9 +490,46 @@ class Store {
   }
 
   /**
+   * Take in everything the server has that this device doesn't. On a device's
+   * first pull the server's settings also replace unsent local ones: those
+   * were made without having seen the real ones. Unsent workouts still stay,
+   * and the push that follows merges them.
+   */
+  async _pull({ first = false } = {}) {
+    const epoch = this._epoch;
+    const pulled = await apiFetch(`${this.serverUrl}/api/pull?since=${this.lastRev}`, { headers: this._headers() });
+    this._checkEpoch(epoch);
+    await this._rememberUser(pulled.user, pulled.mode);
+    this.backup = pulled.backup || null;
+
+    const incoming = [];
+    for (const doc of pulled.docs || []) {
+      const local = this.docs.get(doc.id);
+      // An unsent local copy stays put: the next push sends it on its old
+      // base, and the server merges the two.
+      if (local?.dirty && !(first && doc.id === 'config' && isSetUp(doc.body))) continue;
+      if (local && local.rev != null && local.rev === doc.rev) continue;
+      const row = { id: doc.id, body: doc.body, updatedAt: doc.updatedAt, dirty: 0, rev: doc.rev ?? null };
+      this.docs.set(doc.id, row);
+      this._snapshots.set(doc.id, JSON.stringify(doc.body));
+      incoming.push(row);
+      this.lastIncoming.add(doc.id);
+    }
+    // Hand the log to the app at once, before anything is awaited: a save
+    // from the blank state still on screen would mark the settings as edited.
+    if (first && incoming.length) {
+      this.adopting = true;
+      try { this._emit('remote'); } finally { this.adopting = false; }
+    }
+    if (incoming.length) await this._writeDocs(incoming);
+    return { rev: pulled.rev, changed: incoming.length > 0 };
+  }
+
+  /**
    * Push local changes, then pull anything new. Push first so that a document
    * edited here wins against an older copy on the server rather than being
-   * overwritten by the pull that follows.
+   * overwritten by the pull that follows. The one exception is a device's
+   * first sync, which pulls before it pushes.
    */
   async sync() {
     if (this.syncing || !this.serverUrl || !navigator.onLine) return this.status();
@@ -490,8 +537,16 @@ class Store {
     this._emit('sync-start');
     let remoteChanged = false;
     this.lastIncoming = new Set();
+    const epoch = this._epoch;
 
     try {
+      // A device that has never synced looks before it speaks: whatever it
+      // holds is blank or stand-in settings, and must not go up first.
+      if (!this.lastSyncAt) {
+        const first = await this._pull({ first: true });
+        if (first.changed) remoteChanged = true;
+      }
+
       const dirty = [...this.docs.values()].filter((d) => d.dirty);
       if (dirty.length) {
         // What was sent, so an edit made while the push is in flight is not marked as sent.
@@ -506,6 +561,7 @@ class Store {
             docs: dirty.map((d) => ({ id: d.id, body: d.body, updatedAt: d.updatedAt, baseRev: d.rev ?? undefined }))
           })
         });
+        this._checkEpoch(epoch);
         await this._rememberUser(out.user, out.mode);
 
         const clean = [];
@@ -535,24 +591,8 @@ class Store {
         await this._writeDocs(clean);
       }
 
-      const pulled = await apiFetch(`${this.serverUrl}/api/pull?since=${this.lastRev}`, { headers: this._headers() });
-      await this._rememberUser(pulled.user, pulled.mode);
-
-      const incoming = [];
-      for (const doc of pulled.docs || []) {
-        const local = this.docs.get(doc.id);
-        // An unsent local copy stays put: the next push sends it on its old
-        // base, and the server merges the two.
-        if (local?.dirty) continue;
-        if (local && local.rev != null && local.rev === doc.rev) continue;
-        const row = { id: doc.id, body: doc.body, updatedAt: doc.updatedAt, dirty: 0, rev: doc.rev ?? null };
-        this.docs.set(doc.id, row);
-        this._snapshots.set(doc.id, JSON.stringify(doc.body));
-        incoming.push(row);
-        this.lastIncoming.add(doc.id);
-        remoteChanged = true;
-      }
-      if (incoming.length) await this._writeDocs(incoming);
+      const pulled = await this._pull();
+      if (pulled.changed) remoteChanged = true;
 
       this.lastRev = pulled.rev ?? this.lastRev;
       this.lastSyncAt = Date.now();
@@ -565,6 +605,7 @@ class Store {
       // A login proxy that names a different person: open their log instead.
       if (err.kind === 'mismatch' && err.mode && this._followLogin(err.user, err.mode)) return this.status();
       if (err.kind === 'switch') return this.status();
+      if (err.kind === 'reset') { this.scheduleSync(0); return this.status(); }
       this.lastError = err.message || String(err);
       this.errorKind = err instanceof SyncError ? err.kind : 'server';
       if (this.errorKind === 'offline' && this._retries < RETRY_DELAYS.length) {
@@ -575,6 +616,11 @@ class Store {
       this._emit(remoteChanged ? 'remote' : 'sync-end');
     }
     return this.status();
+  }
+
+  /** The device was reset while this sync was on its way: its answer belongs to the old copy. */
+  _checkEpoch(epoch) {
+    if (epoch !== this._epoch) throw new SyncError('reset', 'Reset during sync');
   }
 
   /**
@@ -651,18 +697,22 @@ class Store {
     if (!docs) throw new Error('Not an export from this app.');
     const now = Date.now();
     const rows = [];
+    const skipped = [];
     for (const [id, body] of Object.entries(docs)) {
-      if (!/^(config|session:\d{1,2}-\d{1,2})$/.test(id)) continue;
+      // Same names the server accepts (VALID_ID there): later cycles are "session:c2:1-0".
+      if (!/^(config|session:(c\d{1,3}:)?\d{1,2}-\d{1,2})$/.test(id)) { skipped.push(id); continue; }
       rows.push({ id, body, updatedAt: now, dirty: 1 });
     }
     if (!rows.length) throw new Error('Nothing importable in that file.');
     for (const r of rows) this.docs.set(r.id, r);
     await this._writeDocs(rows);
     this._emit('local');
+    return { restored: rows.length, skipped: skipped.length };
   }
 
   async wipeLocal() {
     if (!this.db) return;
+    this._epoch++;
     await idbTx(this.db, 'docs', 'readwrite', (os) => os.clear());
     await idbTx(this.db, 'meta', 'readwrite', (os) => os.clear());
     if (this.device) await this._setMeta('device', this.device);

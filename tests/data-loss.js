@@ -12,6 +12,7 @@
 'use strict';
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -147,6 +148,28 @@ const doneCount = (doc) => {
   const s2 = JSON.parse(rows.find((r) => r.id === S2).body);
   ok(rows.length >= 2 && doneCount(s2) === 6, 'A backup holds every workout with every set');
   copy.close();
+
+  // 8. Addresses that cannot be parsed get an error, and the server stays up.
+  const raw = (p) => new Promise((resolve) => {
+    http.get({ host: '127.0.0.1', port, path: p }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', () => resolve(0));
+  });
+  const codes = [];
+  for (const p of ['//', '/%zz', '/%00']) codes.push(await raw(p));
+  ok(codes.every((c) => c === 400) && await raw('/api/health') === 200, `Malformed addresses are refused and the server stays up (${codes})`);
+
+  // 9. The owner hears about backups: when the last good one was, and when one fails.
+  const good = (await api('/api/pull?since=0')).backup;
+  ok(good && !good.failed && Date.now() - good.at < 60000, 'The owner sees when the last backup was made');
+  ok((await api('/api/pull?since=0', { headers: { 'X-SBS-Profile': 'second' } })).backup === undefined, 'Other people do not');
+  const dir = path.join(dataDir, 'backups');
+  fs.mkdirSync(path.join(dir, `${b.file}.part`));   // in the way of the next backup
+  fs.writeFileSync(path.join(dir, `${b.file}.part`, 'x'), '');
+  await api('/api/backup', { method: 'POST' });
+  const bad = (await api('/api/pull?since=0')).backup;
+  ok(bad.failed && bad.at === good.at && fs.existsSync(path.join(dir, b.file)), 'A failed backup is reported and leaves the good one in place');
+  fs.rmSync(path.join(dir, `${b.file}.part`), { recursive: true });
+  await api('/api/backup', { method: 'POST' });
+  ok(!(await api('/api/pull?since=0')).backup.failed, 'and the warning goes once one succeeds');
 
   server.kill();
   fs.rmSync(dataDir, { recursive: true, force: true });

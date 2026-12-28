@@ -6,6 +6,8 @@
  *   - A set logged and the browser killed at once is still there on restart.
  *   - Two browsers logging different sets in one workout both keep both.
  *   - The replaced copy shows under "Earlier versions" and can be restored.
+ *   - A new, reset or signed-out device never sends blank settings over real ones.
+ *   - An export with workouts from a later cycle restores in full.
  *
  * Needs Playwright with Chromium. Synthetic numbers only.
  *   node tests/data-loss-browser.js
@@ -30,9 +32,10 @@ let failures = 0;
 const ok = (cond, label) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${label}`); if (!cond) failures++; };
 const KEY = '1-0';
 
-async function open(dir) {
+async function open(dir, before) {
   const ctx = await chromium.launchPersistentContext(path.join(tmp, dir), { viewport: { width: 390, height: 844 } });
   const page = ctx.pages()[0] || await ctx.newPage();
+  if (before) await before(page);
   await page.goto(url);
   await page.waitForFunction(() => typeof state !== 'undefined' && typeof store !== 'undefined' && !!store.device);
   return { ctx, page };
@@ -84,6 +87,74 @@ const syncNow = (page) => page.evaluate(() => store.sync().then(() => { state = 
   await a.page.evaluate(([key, rev]) => store.restore(`session:${key}`, rev).then(() => { state = seedLifts(store.toState(defaultState())); }), [KEY, oldest.rev]);
   const after = await a.page.evaluate((key) => store.history(`session:${key}`), KEY);
   ok(after.versions.length === h.versions.length + 1, 'Restoring keeps the copy it replaced');
+
+  // 4. A device that has not synced yet waits, and never sends blank settings.
+  await a.page.evaluate(() => {
+    for (const slot of E.EVERY_SLOT) if (state.config.lifts[slot.id]) state.config.lifts[slot.id].startTm = 60;
+    state.cycle.startedOn = '2026-01-05';
+    save();
+  });
+  await syncNow(a.page);
+  const serverConfig = async () => (await (await fetch(`${url}api/pull?since=0`)).json()).docs.find((d) => d.id === 'config').body;
+  const intact = async () => { const c = await serverConfig(); return c.cycle.startedOn === '2026-01-05' && c.config.lifts.bench.startTm === 60; };
+  ok(await intact(), 'Settings are on the server');
+  const heading = (page) => page.evaluate(() => document.querySelector('h1').textContent);
+  const onHome = (page) => page.waitForFunction(() => isConfigured() && !!state.cycle.startedOn && !document.querySelector('.first-sync'), null, { timeout: 5000 }).then(() => true, () => false);
+  const leave = (page) => page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { get: () => true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+  });
+
+  let c = await open('new-phone', async (page) => {
+    await page.route('**/api/pull*', async (r) => { await new Promise((x) => setTimeout(x, 800)); await r.continue().catch(() => {}); });
+  });
+  ok(/Loading your log/.test(await heading(c.page)), 'A new device says it is loading, not "set up"');
+  await leave(c.page);
+  ok(await onHome(c.page) && await intact(), 'Leaving the app during the first sync leaves the settings alone');
+  await syncNow(c.page);
+  ok(await intact(), 'and so does the sync after it');
+
+  // Reset while a sync is on its way: the answer to the old one must not count.
+  await c.page.evaluate(async () => {
+    store.sync(); await store.wipeLocal();
+    state = seedLifts(defaultState()); view = 'home'; render(); save();
+    store.sync();
+  });
+  ok(await onHome(c.page) && await intact(), 'A reset during a sync brings the log back');
+  await c.ctx.close();
+
+  let signedOut = true;
+  c = await open('signed-out', (page) => page.route('**/api/**', (r) => (signedOut ? r.fulfill({ status: 401, body: '{}' }) : r.continue())));
+  await c.page.waitForFunction(() => /Sign in/.test(document.querySelector('h1').textContent), null, { timeout: 5000 }).catch(() => {});
+  ok(/Sign in/.test(await heading(c.page)), 'A signed-out new device asks to sign in');
+  await c.page.click('text=Set up without it');
+  await c.page.click('#sheet >> text=/^Set up$/');
+  await c.page.click('text=Strength · Reps to failure');
+  await c.page.evaluate(() => openNumberSheet({ title: 'Open sheet', value: 1, step: 1, onSave() { state.config.sets = 9; save(); } }));
+  signedOut = false;
+  await c.page.evaluate(() => store.sync());
+  ok(await onHome(c.page) && await intact(), 'Setting up without the server gives way to the log it finds later');
+  ok(await c.page.evaluate(() => !document.querySelector('#sheet').classList.contains('open')), 'and closes a sheet that was editing the stand-in');
+  await c.ctx.close();
+
+  // 5. An export with a later cycle in it comes back whole.
+  const restored = await b.page.evaluate(async () => {
+    const file = store.exportAll();
+    file.docs['session:c2:1-0'] = { lifts: { squat: { sets: [{ weight: 100, reps: 5, done: true, at: 1 }] } } };
+    file.docs['something:else'] = {};
+    const r = await store.importAll(JSON.parse(JSON.stringify(file)));
+    return { ...r, there: store.docs.has('session:c2:1-0') };
+  });
+  ok(restored.there && restored.skipped === 1, 'An export restores later cycles, and counts what it left out');
+
+  // 6. Someone really new still gets setup.
+  const fresh = await chromium.launch();
+  const np = await (await fresh.newContext({ extraHTTPHeaders: { 'X-SBS-Profile': 'nobody' } })).newPage();
+  await np.addInitScript(() => localStorage.setItem('sbs.profile', 'nobody'));
+  await np.goto(url);
+  ok(await np.waitForFunction(() => /Program and week/.test(document.querySelector('h1')?.textContent), null, { timeout: 5000 }).then(() => true, () => false), 'A new person with no log gets setup');
+  await fresh.close();
 
   await a.ctx.close(); await b.ctx.close();
   server.kill();
