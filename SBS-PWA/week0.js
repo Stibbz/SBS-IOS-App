@@ -57,13 +57,19 @@ function week0Ensure(x) {
 
 const week0Unit = (kg) => (state.profile.units === 'lb' ? E.mround(kg * 2.2046, 5) : kg);
 
-/** The next weight: the first planned one above the last set, else one more jump. */
+/** The next weight: the first planned one above the last set, else one more jump.
+    On a machine whose weights were entered, the one it has nearest to that. */
 function week0Next(x) {
   if (x.hold) return 0;
   const sets = week0Sets(x);
   const last = sets.length ? Number(sets[sets.length - 1].weight) : null;
-  if (last == null) return week0Unit(x.ladder[0]);
-  return x.ladder.map(week0Unit).find((w) => w > last) ?? last + Math.max(week0Unit(x.up), 1);
+  const step = Math.max(week0Unit(x.up), 1);
+  const plan = x.ladder.map(week0Unit).find((w) => last == null || w > last) ?? last + step;
+  const own = stackOf(x.name, freeImplement(x.name));
+  if (!own) return plan;
+  if (last == null) return E.stackNearest(plan, own) ?? (plan < own[0] ? own[0] : plan);
+  const near = E.stackNearest(plan, own) ?? plan;
+  return near > last ? near : E.stackMove(last, own, 1, step);
 }
 
 const week0Gauge = (x) => (x.hold ? null : week0Sets(x).find((s) => s.rir != null && s.rir <= WEEK0_LEFT) || null);
@@ -153,7 +159,7 @@ function week0Rules() {
   for (const t of [
     'Lower the weight slowly. Never go to failure.',
     'Do no extra sets after the gauge set..',
-    'The weights are guesses. Change one before you log it if it looks wrong for you.',
+    'The weights are guesses. Change one before you log it if it looks wrong for you. On a machine, tap the stack to choose the weights it has.',
     'Rest 2 minutes on the first four exercises and 1 minute on the rest. The timer starts by itself.',
     'Curls, pushdowns and planks: 2 sets at most.',
     'Short on time or tired? Stop after the first four.',
@@ -204,8 +210,8 @@ function week0Exercise(x) {
   if (!open) return card;
 
   const body = el('div', 'ex-card-body');
-  if (!done && !x.hold) {
-    const strip = loadStrip(x.name, freeImplement(x.name), week0Next(x));
+  if (!x.hold) {
+    const strip = loadStrip(x.name, freeImplement(x.name), done && sets.length ? sets[sets.length - 1].weight : week0Next(x));
     if (strip) body.appendChild(strip);
   }
   const list = el('section', `sets-list c-${x.color}`);
@@ -290,6 +296,7 @@ function week0SetSheet(x, s, i) {
     lead: `${x.does}. Stop at the first set with about ${WEEK0_LEFT} reps left.`,
     weight: s ? s.weight : week0Next(x),
     step: week0Unit(x.up),
+    stack: stackOf(x.name, freeImplement(x.name)),
     reps: s ? s.reps : x.reps,
     targetReps: x.reps,
     done: !!s,

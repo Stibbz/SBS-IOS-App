@@ -246,6 +246,12 @@ const implementOf = (liftId) => {
 /** The smallest jump this lift's weights are rounded to. */
 const stepFor = (liftId) => E.incrementFor(implementOf(liftId), state.profile.increments, state.profile.rounding);
 
+/** The weights entered for this exercise's machine, or null: then steps are even. */
+const stackOf = (name, implement) => (['machine', 'cable'].includes(implement) ? G.stackFor(name, state.profile) : null);
+const liftStack = (liftId) => stackOf(state.config.lifts[liftId]?.name, implementOf(liftId));
+/** `exact` on the weights this lift's machine has; `rounded` where none were entered. */
+const onStack = (liftId, exact, rounded) => E.stackNearest(exact, liftStack(liftId)) ?? rounded;
+
 /**
  * Novice Hypertrophy: this week's weight, sets and reps for an exercise,
  * walked forward from the starting weight (or, bodyweight, starting reps)
@@ -263,7 +269,11 @@ function noviceState(liftId, week) {
     const entry = liftEntryIn(w, liftId);
     if (!entry?.sets?.length) continue;
     const hit = entry.sets.slice(0, st.sets).filter((x) => x.done && Number(x.reps) >= st.reps).length;
+    const before = st.weight;
     st = E.noviceNext(st, hit >= st.sets, opts);
+    // A heavier week is the next weight the machine has, however uneven its steps.
+    const list = st.weight > before && liftStack(liftId);
+    if (list) st = { ...st, weight: E.stackMove(onStack(liftId, before, before), list, 1, st.weight - before) };
   }
   tmCache.set(cacheKey, st);
   return st;
@@ -405,7 +415,8 @@ function planMeta(liftId, week, plan) {
 /** Full prescription for one lift in one week. */
 function liftPlan(liftId, week) {
   if (isNovice()) {
-    const st = noviceState(liftId, week);
+    let st = noviceState(liftId, week);
+    if (st.weight != null) st = { ...st, weight: onStack(liftId, st.weight, st.weight) };
     const sets = Array.from({ length: st.sets }, (_, i) => ({ index: i + 1, kind: 'normal', weight: st.weight, targetReps: st.reps }));
     return { novice: true, intensity: null, weight: st.weight, deload: false, normalReps: st.reps, repOutTarget: null, effectiveRepOut: null,
       cap: null, sets, isAux: true, liftName: state.config.lifts[liftId]?.name || liftId };
@@ -420,6 +431,10 @@ function liftPlan(liftId, week) {
     rounding: stepFor(liftId),
     lastSetRir: cappedRirFor(liftId, week)
   });
+  // The workbook rounds to the nearest even step; a machine with weights of its
+  // own rounds to the nearest of those instead.
+  const own = onStack(liftId, trainingMax(liftId, week) * plan.intensity, null);
+  if (own != null) { plan.weight = own; for (const s of plan.sets) s.weight = own; }
   const cap = cappedRirFor(liftId, week);
   plan.cap = cap;
   plan.effectiveRepOut = plan.repOutTarget == null
@@ -1702,7 +1717,7 @@ function warmupSets(weight, liftId) {
   const out = [];
   if (bar && weight - bar >= 10) out.push({ weight: bar, reps: 10 });
   for (const [pct, reps] of [[0.5, 5], [0.7, 3], [0.85, 2]]) {
-    const w = E.mround(weight * pct, step);
+    const w = liftId ? onStack(liftId, weight * pct, E.mround(weight * pct, step)) : E.mround(weight * pct, step);
     if (w > bar && w < weight && !out.some((x) => x.weight === w)) out.push({ weight: w, reps });
   }
   return out;
@@ -1724,7 +1739,7 @@ function warmupCard(liftId, weight) {
   if (open) {
     const list = el('div', 'warmup-list');
     for (const x of sets) {
-      const per = loadingNote(x.weight, implementOf(liftId), true);
+      const per = loadingNote(x.weight, implementOf(liftId), true, state.config.lifts[liftId]?.name);
       const row = el('div', 'warmup-row');
       row.innerHTML = `<b>${x.reps} × ${fmtNum(x.weight)} <small>${esc(state.profile.units)}</small></b><span>${esc(per)}</span>`;
       list.appendChild(row);
@@ -1968,6 +1983,7 @@ function loadingNote(weight, implement, lower = false, name = '') {
   const w = Number(weight) || 0;
   if (implement === 'dumbbell') return `${fmtNum(w)} ${state.profile.units} per hand`;
   if (implement === 'machine' || implement === 'cable') {
+    if (stackOf(name, implement)) return `pin at ${fmtWeight(E.stackNearest(w, stackOf(name, implement)) ?? w)}`;
     const plan = E.stackPlan(w, state.profile.stackStep);
     return `pin at plate ${plan.pin}`;
   }
@@ -1988,6 +2004,11 @@ function loadingDetail(weight, implement, name) {
       + (plan.ok ? '' : ` (rack has no ${fmtNum(w)}: nearest ${fmtNum(plan.nearest)})`);
   }
   if (implement === 'machine' || implement === 'cable') {
+    const own = stackOf(name, implement);
+    if (own) {
+      const near = E.stackNearest(w, own);
+      return own.includes(w) ? `Pin at ${fmtWeight(w)}` : near == null ? 'Outside the weights you chose' : `Not on this machine: nearest ${fmtWeight(near)}`;
+    }
     const plan = E.stackPlan(w, state.profile.stackStep);
     return plan.pin === 0 ? 'Nothing on the stack'
       : `Pin at plate ${plan.pin}${plan.ok ? '' : ` (between plates: nearest ${fmtNum(plan.nearest)})`}`;
@@ -2183,6 +2204,7 @@ function openLiftSetSheet(o) {
       prev ? { label: `Last ${fmtNum(prev.weight)}`, value: prev.weight } : null,
       { label: `+${fmtNum(step * 2)}`, delta: step * 2 }
     ].filter(Boolean),
+    stack: liftStack(liftId),
     loading: implementOf(liftId),
     loadingName: plan.liftName,
     reps: logged.reps ?? (isRepOut ? null : prescribed.targetReps ?? null),
@@ -2453,6 +2475,7 @@ function openFreeSetSheet(holder, i, label, review) {
       : 'No previous numbers yet.',
     weight: start,
     step: unitStep,
+    stack: stackOf(holder.name, freeImplement(holder.name)),
     chips: [
       { label: '−5', delta: -5 },
       s.prevWeight != null ? { label: `Last ${fmtNum(s.prevWeight)}`, value: s.prevWeight, accent: true } : null,
@@ -2518,14 +2541,16 @@ function openSetEditor(cfg) {
     wBox.appendChild(el('div', 'eyebrow', 'Weight'));
     const wRow = el('div', 'big-stepper');
     const wOut = el('div', 'big-value');
-    const minus = btn('step-btn', '−', () => setW(weight - cfg.step));
-    const plus = btn('step-btn', '+', () => setW(weight + cfg.step));
-    minus.setAttribute('aria-label', `Weight down ${fmtNum(cfg.step)}`);
-    plus.setAttribute('aria-label', `Weight up ${fmtNum(cfg.step)}`);
+    // A machine with its own weights steps through those, not by a fixed amount.
+    const move = (dir) => setW(cfg.stack ? E.stackMove(weight, cfg.stack, dir, cfg.step) : weight + dir * cfg.step);
+    const minus = btn('step-btn', '−', () => move(-1));
+    const plus = btn('step-btn', '+', () => move(1));
+    minus.setAttribute('aria-label', cfg.stack ? 'Next lighter weight' : `Weight down ${fmtNum(cfg.step)}`);
+    plus.setAttribute('aria-label', cfg.stack ? 'Next heavier weight' : `Weight up ${fmtNum(cfg.step)}`);
     wRow.append(minus, wOut, plus);
     wBox.appendChild(wRow);
     const chips = el('div', 'jump-row');
-    for (const c of cfg.chips || []) {
+    for (const c of (cfg.chips || []).filter((x) => !cfg.stack || x.delta == null)) {
       chips.appendChild(btn(`jump${c.accent ? ' accent' : ''}`, c.label,
         () => setW(c.value != null ? Number(c.value) : weight + c.delta)));
     }
@@ -4546,6 +4571,7 @@ function applyUnits(v) {
   state.profile.barWeight = v === 'kg' ? 20 : 45;
   state.profile.plates = v === 'kg' ? [25, 20, 15, 10, 5, 2.5, 1.25] : [45, 35, 25, 10, 5, 2.5];
   delete state.profile.platesBy; // sizes in the other unit
+  delete state.profile.stacks;
   save();
   render();
 }
@@ -6486,33 +6512,132 @@ function openDumbbellSheet(weight, liftName) {
   });
 }
 
-/* A machine or cable stack: which plate the pin goes in. Counting runs from
-   the top, so a lower pin means more weight. */
+/* A machine or cable stack: where the pin goes. Counting runs from the top, so
+   a lower pin means more weight. Machines often have uneven steps (a stack made
+   in pounds, say), so the weights printed on one can be entered per exercise. */
 function openStackSheet(weight, liftName) {
+  let editing = false;
   openSheet(`Stack · ${liftName}`, (panel) => {
-    const plan = E.stackPlan(weight, state.profile.stackStep);
-    panel.appendChild(el('div', 'sheet-lead', plan.pin === 0
-      ? `${fmtWeight(weight)}: nothing on the stack.`
-      : `${fmtWeight(weight)}: pin in plate ${plan.pin}, counting down from the top.`));
-    const col = el('div', 'stack-sheet');
-    const ROWS = Math.max(plan.pin + 2, 8);
-    for (let i = 1; i <= ROWS; i++) {
-      const row = el('div', `stack-row${i <= plan.pin ? ' on' : ''}${i === plan.pin ? ' pinned' : ''}`);
-      row.innerHTML = `<span class="stack-plate">${i}</span>`
-        + `<span class="stack-weight">${fmtNum(i * plan.step)}</span>`
-        + (i === plan.pin ? '<span class="stack-pin" aria-hidden="true"></span>' : '');
-      col.appendChild(row);
+    const box = el('div');
+    panel.appendChild(box);
+    const put = (list) => {
+      const stacks = { ...(state.profile.stacks || {}) };
+      if (list?.length) stacks[G.stackKey(liftName)] = list; else delete stacks[G.stackKey(liftName)];
+      state.profile.stacks = stacks;
+      save();
+      render();
+    };
+
+    function draw() {
+      box.innerHTML = '';
+      if (editing) drawEdit(); else drawStack();
     }
-    panel.appendChild(col);
-    panel.appendChild(el('div', 'card-note', `Worked out from a ${fmtWeight(plan.step)} plate. `
-      + 'Stacks vary and some start loaded, so trust the numbers printed on the machine '
-      + 'over the plate count: the weight is what matters, not the position.'));
-    if (!plan.ok) {
-      const warn = el('div', 'notice warn');
-      warn.textContent = `${fmtWeight(weight)} is between plates. The nearest the stack makes is `
-        + `${fmtWeight(plan.nearest)} at plate ${plan.pin}.`;
-      panel.appendChild(warn);
+
+    function drawStack() {
+      const own = G.stackFor(liftName, state.profile);
+      const change = btn('btn ghost block', own ? 'Change the weights' : 'Choose this machine\'s weights', () => { editing = true; draw(); });
+      if (own) {
+        const near = E.stackNearest(weight, own);
+        const at = near ?? weight;
+        box.appendChild(el('div', 'sheet-lead', near == null ? `${fmtWeight(weight)} is outside the weights you chose.` : `Put the pin at ${fmtWeight(at)}.`));
+        const col = el('div', 'stack-sheet');
+        for (const x of own) {
+          const row = el('div', `stack-row${x <= at ? ' on' : ''}${x === at ? ' pinned' : ''}`);
+          row.innerHTML = `<span class="stack-weight">${fmtWeight(x)}</span>${x === at ? '<span class="stack-pin" aria-hidden="true"></span>' : ''}`;
+          col.appendChild(row);
+        }
+        box.append(col, change);
+        return;
+      }
+      const plan = E.stackPlan(weight, state.profile.stackStep);
+      box.appendChild(el('div', 'sheet-lead', plan.pin === 0
+        ? `${fmtWeight(weight)}: nothing on the stack.`
+        : `${fmtWeight(weight)}: pin in plate ${plan.pin}, counting down from the top.`));
+      box.appendChild(change);
+      box.appendChild(el('div', 'card-note', `These are even steps of ${fmtWeight(plan.step)}. If the machine shows other numbers, choose those.`));
+      const col = el('div', 'stack-sheet');
+      const ROWS = Math.max(plan.pin + 2, 8);
+      for (let i = 1; i <= ROWS; i++) {
+        const row = el('div', `stack-row${i <= plan.pin ? ' on' : ''}${i === plan.pin ? ' pinned' : ''}`);
+        row.innerHTML = `<span class="stack-plate">${i}</span>`
+          + `<span class="stack-weight">${fmtNum(i * plan.step)}</span>`
+          + (i === plan.pin ? '<span class="stack-pin" aria-hidden="true"></span>' : '');
+        col.appendChild(row);
+      }
+      box.appendChild(col);
+      if (!plan.ok) {
+        const warn = el('div', 'notice warn');
+        warn.textContent = `${fmtWeight(weight)} is between plates. The nearest the stack makes is `
+          + `${fmtWeight(plan.nearest)} at plate ${plan.pin}.`;
+        box.appendChild(warn);
+      }
     }
+
+    /* Every half kilo (or pound) as a button: light up the ones on the machine. */
+    let top = 0;
+    function drawEdit() {
+      const step = state.profile.units === 'kg' ? 0.5 : 1;
+      const block = state.profile.units === 'kg' ? 20 : 40;
+      const chosen = () => G.stackFor(liftName, state.profile) || [];
+      top = Math.max(top, block * 5, Math.ceil((Math.max(weight, ...chosen()) + block / 2) / block) * block);
+      box.appendChild(el('div', 'sheet-lead', 'Tap every weight printed on this machine. The − and + buttons and the next weights then use only those.'));
+
+      const bar = el('div', 'stack-bar');
+      const sum = el('div', 'stack-sum');
+      sum.setAttribute('role', 'status');
+      const tell = () => {
+        const own = chosen();
+        sum.innerHTML = own.length ? `<b>${own.length} chosen</b> <span>${own.map(fmtNum).join(' · ')} ${esc(state.profile.units)}</span>` : '<b>None chosen yet</b>';
+      };
+      tell();
+      const jumps = el('div', 'chip-row');
+      const grid = el('div', 'stack-pick');
+      const to = (from, smooth) => grid.querySelector(`[data-from="${from}"]`)
+        ?.scrollIntoView({ block: 'start', behavior: smooth && !calm() ? 'smooth' : 'auto' });
+      for (let from = 0; from < top; from += block) {
+        jumps.appendChild(btn('chip-btn', `${from}–${from + block}`, () => to(from, true)));
+        const part = el('div', 'stack-part');
+        part.dataset.from = from;
+        for (let n = 1; n <= block / step; n++) {
+          const v = from + n * step;
+          const cell = btn('rep', fmtNum(v), () => {
+            const own = chosen();
+            const on = !own.includes(v);
+            put(on ? [...own, v].sort((x, y) => x - y) : own.filter((x) => x !== v));
+            cell.setAttribute('aria-pressed', String(on));
+            tell();
+          });
+          cell.setAttribute('aria-pressed', String(chosen().includes(v)));
+          cell.setAttribute('aria-label', fmtWeight(v));
+          part.appendChild(cell);
+        }
+        grid.appendChild(part);
+      }
+      bar.append(sum, jumps);
+      box.append(bar, grid);
+      box.appendChild(btn('btn ghost block', `Show more than ${fmtWeight(top)}`, () => {
+        const from = top;
+        top += block * 2;
+        draw();
+        to(from);
+      }));
+      if (chosen().length) {
+        box.appendChild(btn('btn ghost block', 'Back to even steps', () => {
+          const was = chosen();
+          put(null);
+          editing = false;
+          draw();
+          undoToast('Even steps again', () => { put(was); draw(); });
+        }));
+      }
+      box.appendChild(btn('btn primary block big sticky', 'Done', () => {
+        editing = false;
+        weight = E.stackNearest(weight, G.stackFor(liftName, state.profile)) ?? weight;
+        draw();
+        panel.scrollTop = 0;
+      }));
+    }
+    draw();
   });
 }
 

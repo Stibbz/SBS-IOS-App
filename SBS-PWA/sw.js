@@ -15,7 +15,8 @@
 // v45 the new design trial (ux.js, ux.css). v46 it is the design; gear.js drawings.
 // v54 a new device waits for its log instead of offering setup.
 // v56 the week 0 workout (week0.js).
-const CACHE = 'sbs-hypertrophy-v56';
+// v57 weights entered per machine.
+const CACHE = 'sbs-hypertrophy-v57';
 const SHELL = [
   './',
   './index.html',

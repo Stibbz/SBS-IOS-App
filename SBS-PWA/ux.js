@@ -271,7 +271,7 @@
   }
 
   function loadLine(implement, weight, name) {
-    if (implement !== 'barbell') return loadingNote(weight, implement);
+    if (implement !== 'barbell') return loadingNote(weight, implement, false, name);
     const { plates } = G.platesOn(name, weight, state.profile);
     const kinds = [...new Set(plates)].map((p) => [plates.filter((x) => x === p).length, p]);
     return plates.length ? `${kinds.map(([n, p]) => (n > 1 ? `${n} × ${p}` : p)).join(' + ')} ${G.isTbar(name) ? 'on the end' : 'per side'}` : 'empty bar';

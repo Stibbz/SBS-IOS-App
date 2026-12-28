@@ -364,3 +364,12 @@ html:root .sheet-head { touch-action: none; }
 .week0-rules ul { margin: 0; padding-left: 18px; display: grid; gap: 8px; line-height: 1.4; color: var(--ink-dim); }
 .week0-rules a { color: var(--ink); }
 .week0-results .list-row .grow span { display: block; }
+
+/* ---------- A machine's own weights -------------------------------------- */
+.stack-bar { position: sticky; top: -8px; z-index: 2; padding: 12px 0 8px; background: var(--surface); }
+.stack-sum { margin-bottom: 8px; line-height: 1.4; }
+.stack-sum span { color: var(--ink-dim); }
+.stack-pick { display: grid; gap: 16px; margin: 8px 0 16px; }
+.stack-part { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; scroll-margin-top: 120px; }
+.stack-pick ~ .btn { margin-top: 8px; }
+.stack-pick ~ .btn.sticky { box-shadow: 0 0 0 8px var(--surface), 0 40px 0 8px var(--surface), 0 -12px 18px 4px var(--surface); }

@@ -911,6 +911,25 @@ function stackPlan(weight, stackStep) {
   return { pin, ok: Math.abs(w - pin * step) < 1e-9, nearest: pin * step, step };
 }
 
+/**
+ * The nearest weight a machine really has, for a stack whose weights were
+ * entered by hand (`list`, ascending; steps may be uneven). A tie goes to the
+ * lighter one. Null outside the list: it may be incomplete, so it never pulls
+ * a weight down to the last one that happens to be entered.
+ */
+function stackNearest(weight, list) {
+  if (!list?.length || !(weight >= list[0]) || weight > list[list.length - 1]) return null;
+  return list.reduce((a, b) => (Math.abs(b - weight) < Math.abs(a - weight) ? b : a));
+}
+
+/** One step up (dir 1) or down (dir -1) on such a stack; past its ends, the usual step. */
+function stackMove(weight, list, dir, step) {
+  if (dir > 0) return list.find((x) => x > weight) ?? weight + step;
+  const below = list.filter((x) => x < weight).pop();
+  const down = Math.max(0, weight - step);
+  return below == null ? down : weight > list[list.length - 1] ? Math.max(below, down) : below;
+}
+
 /* --------------------------------------------------------------------------
    Self-check against known cells of the workbook.
    Runs in a few microseconds; logs to console only when something drifts.
@@ -1116,6 +1135,15 @@ function selfTest() {
   expect('Plates: biggest first would miss this one', side(60, [15, 10]), '10+10');
   expect('Plates: the closest below', side(62.5, [25, 10, 5]), '10+10 short 1.25');
   expect('Plates: nothing fits', side(22.5, [25, 10, 5]), ' short 1.25');
+  const uneven = [10, 16, 24, 30];
+  expect('Stack takes the nearest weight it has', stackNearest(21, uneven), 24);
+  expect('A tie on the stack goes to the lighter weight', stackNearest(20, uneven), 16);
+  expect('Beyond the entered weights nothing is changed', stackNearest(35, uneven) ?? -1, -1);
+  expect('Stack step up from between weights', stackMove(12, uneven, 1, 5), 16);
+  expect('Stack step down', stackMove(24, uneven, -1, 5), 16);
+  expect('Past the last weight the usual step applies', stackMove(30, uneven, 1, 5), 35);
+  expect('And back down onto the stack', stackMove(32, uneven, -1, 5), 30);
+  expect('Below the first weight, never under zero', stackMove(3, uneven, -1, 5), 0);
   expect('Increment falls back to the profile rounding', incrementFor('cable', { barbell: 2.5 }, 0.5), 0.5);
   expect('Increment prefers its own implement', incrementFor('dumbbell', inc, 0.5), 2);
   expect('A missing increment table still gives a usable step', incrementFor('barbell', null, 0), 2.5);
@@ -1183,6 +1211,8 @@ const SBSEngine = {
   DEFAULT_INCREMENTS,
   DEFAULT_STACK_STEP,
   incrementFor,
+  stackNearest,
+  stackMove,
   implementFromName,
   dumbbellPlan,
   stackPlan,

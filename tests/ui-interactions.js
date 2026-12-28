@@ -491,6 +491,31 @@ const ok = (cond, label) => {
       await r.click('#nav button:has-text("Settings")');
       await tap(r, '.switch');
       ok(await r.evaluate(() => window.played) === 0, 'Reduced motion plays no animation');
+    },
+
+    stack: async () => {
+      const p = await open(phone);
+      await p.evaluate(() => { state = seedLifts(defaultState()); openWeek0(); week0Open = 'Seated cable row'; render(); });
+      await p.click('.load-strip');
+      await p.click('text=Choose this machine\'s weights');
+      const cell = (n) => p.getByRole('button', { name: `${n} kg`, exact: true });
+      for (const n of [16, 24, 30.5, 31]) await cell(n).click();
+      await cell(31).click();
+      ok(await p.evaluate(() => state.profile.stacks['seated cable row'].join()) === '16,24,30.5', 'A machine keeps the uneven weights tapped for it');
+      await p.click('.sheet .btn:has-text("Done")');
+      await p.click('.sheet [aria-label="Close"]');
+      const climb = await p.evaluate(() => [0, 1, 2].map(() => {
+        const x = WEEK0_PLAN[1];
+        const w = week0Next(x);
+        week0Log(x, null, { weight: w, reps: 8, rir: 5 });
+        return w;
+      }).join());
+      ok(climb === '16,24,30.5', 'Week 0 climbs through exactly those weights');
+      await p.evaluate(() => { week0Open = 'Seated cable row'; render(); });
+      await p.click('.set.is-done >> nth=1 >> .set-circle');
+      await p.click('[aria-label="Next heavier weight"]');
+      ok(/^30.5/.test(await p.textContent('.big-value')), '+ goes to the next weight on the machine');
+      ok(!p.errors.length, 'No page errors on the stack page');
     }
   };
   await Promise.all(Object.entries(jobs).map(([name, run]) => run().catch((e) => ok(false, `${name}: ${e.message.split('\n')[0]} ${(e.stack.match(/ui-interactions.js:\d+/) || [''])[0]}`))));

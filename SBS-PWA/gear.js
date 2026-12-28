@@ -65,6 +65,9 @@
   const platesOn = (name, weight, profile) => (isTbar(name)
     ? E.platesFor(weight * 2, 0, platesFor(name, profile))
     : E.platesFor(weight, profile.barWeight, platesFor(name, profile)));
+  /** The weights a machine really has, when they were entered for this exercise. */
+  const stackKey = (name) => String(name || '').trim().toLowerCase();
+  const stackFor = (name, profile) => (profile.stacks?.[stackKey(name)]?.length ? profile.stacks[stackKey(name)] : null);
   const num = (n) => String(Math.round(n * 100) / 100);
 
   /* ---------- The pictures, on a 300 x 130 field ---------------------------- */
@@ -103,8 +106,11 @@
   }
 
   /** Six plates around the pin, so the pin always shows. */
-  function stack(x, w, weight, profile, big) {
-    const { pin } = E.stackPlan(weight, profile.stackStep);
+  function stack(x, w, weight, profile, name, big) {
+    let own = stackFor(name, profile);
+    const at = own && (E.stackNearest(weight, own) ?? weight);
+    if (own && !own.includes(at)) own = [...own, at].sort((a, b) => a - b);
+    const pin = own ? own.indexOf(at) + 1 : E.stackPlan(weight, profile.stackStep).pin;
     const from = Math.max(1, pin - 3);
     let s = '';
     for (let i = 0; i < 6; i++) {
@@ -112,7 +118,7 @@
       const y = 3 + i * 21;
       const on = n <= pin;
       s += block(x, y, w, 19, 3, on ? '#87938f' : '#323b38');
-      if (big) s += `<text x="${x + 10}" y="${y + 14}" fill="${on ? '#141a18' : '#a3aea9'}" font-size="12" font-weight="700">${n}</text>`;
+      if (big) s += `<text x="${x + 10}" y="${y + 14}" fill="${on ? '#141a18' : '#a3aea9'}" font-size="12" font-weight="700">${own ? (own[n - 1] == null ? '' : num(own[n - 1])) : n}</text>`;
       s += `<circle cx="${x + w / 2}" cy="${y + 9.5}" r="3.4" fill="#121716"/>`;
       if (n === pin) {
         s += `<rect x="${x + w / 2 - 2}" y="${y + 6.5}" width="${w / 2 + 16}" height="6" rx="3" fill="url(#gSteel)"/>`
@@ -122,17 +128,17 @@
     return s;
   }
 
-  const cable = (weight, profile, big) => '<path d="M92 14h62" stroke="#5a6762" stroke-width="7" stroke-linecap="round"/>'
+  const cable = (weight, profile, name, big) => '<path d="M92 14h62" stroke="#5a6762" stroke-width="7" stroke-linecap="round"/>'
     + '<path d="M92 20v44" stroke="#cfd6d3" stroke-width="2.6"/><path d="M92 64l-15 28h30z" fill="none" stroke="#cfd6d3" stroke-width="6" stroke-linejoin="round"/>'
-    + `<circle cx="92" cy="15" r="11" fill="#87938f"/><circle cx="92" cy="15" r="11" fill="url(#gRound)"/><circle cx="92" cy="15" r="3" fill="#121716"/>${stack(134, 92, weight, profile, big)}`;
+    + `<circle cx="92" cy="15" r="11" fill="#87938f"/><circle cx="92" cy="15" r="11" fill="url(#gRound)"/><circle cx="92" cy="15" r="3" fill="#121716"/>${stack(134, 92, weight, profile, name, big)}`;
 
   function art(implement, weight, profile, name, big) {
     const w = Number(weight) || 0;
     if (implement === 'barbell') return barbell(w, profile, name, big);
     if (!(w > 0)) return '';
     if (implement === 'dumbbell') return dumbbell(w, profile);
-    if (implement === 'machine') return stack(108, 112, w, profile, big);
-    if (implement === 'cable') return cable(w, profile, big);
+    if (implement === 'machine') return stack(108, 112, w, profile, name, big);
+    if (implement === 'cable') return cable(w, profile, name, big);
     return '';
   }
 
@@ -147,5 +153,5 @@
     return a && `<svg viewBox="${implement === 'barbell' ? -20 : 20} -4 300 138" aria-hidden="true">${a}</svg>`;
   }
 
-  window.SBSGear = { glyph, small, large, plate, plateInk, platesFor, platesOn, isTbar, installDefs };
+  window.SBSGear = { glyph, small, large, plate, plateInk, platesFor, platesOn, stackKey, stackFor, isTbar, installDefs };
 }());
