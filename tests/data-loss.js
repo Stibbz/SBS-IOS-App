@@ -140,6 +140,26 @@ const doneCount = (doc) => {
   const after = await api(`/api/history?id=${encodeURIComponent(S)}`);
   ok(restored.rev > pick.rev && after.versions.length === before.versions.length + 1, 'Restore brings a version back and keeps the copy it replaced');
 
+  // 6b. A reset empties the workout everywhere, even against a stale offline
+  // copy, keeps what was logged after it, and leaves the old copy in history.
+  const S3 = 'session:3-0';
+  phone.edit(S3, () => ({ ...workout(), m: tick(), finishedAt: tick(), notes: 'test',
+    lifts: { bench: { m: clock, sets: [set(60, 8), set(60, 8)] } }, accessories: [{ name: 'Curl', adhoc: true, m: clock, sets: [set(10, 12)] }] }));
+  await phone.sync(); await tablet.sync();
+  tablet.edit(S3, (d) => { d.lifts.bench.sets.push(set(60, 8)); d.m = clock; return d; });   // offline, before the reset
+  const resetAt = tick();
+  phone.edit(S3, () => ({ startedAt: null, finishedAt: null, lifts: {}, upperBack: null, accessories: [], notes: '', resetAt, m: tick() }));
+  await phone.sync();
+  const kept = await api(`/api/history?id=${encodeURIComponent(S3)}`);
+  ok(kept.versions[0]?.sets === 3 && kept.versions[0].finished, 'A reset files the copy it empties, however fresh');
+  await tablet.sync(); await phone.sync();
+  const clean = (d) => doneCount(d) === 0 && !d.finishedAt && !d.startedAt && !d.notes && !d.accessories.length;
+  ok(clean(phone.doc(S3)) && clean(tablet.doc(S3)), 'A stale offline copy does not bring a reset workout back');
+  tablet.edit(S3, (d) => { d.lifts.bench = { m: tick(), sets: [set(62.5, 8)] }; return d; });
+  phone.edit(S3, (d) => { d.notes = 'again'; d.m = tick(); return d; });
+  await tablet.sync(); await phone.sync(); await tablet.sync();
+  ok(doneCount(phone.doc(S3)) === 1 && doneCount(tablet.doc(S3)) === 1 && tablet.doc(S3).notes === 'again', 'Sets logged after a reset survive the next merge');
+
   // 7. A backup taken now opens with every workout intact.
   const b = await api('/api/backup', { method: 'POST' });
   const { DatabaseSync } = require('node:sqlite');

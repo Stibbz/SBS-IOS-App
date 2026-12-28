@@ -33,6 +33,9 @@ the server gives every write a `rev`.
   merged instead of replaced: each set keeps whichever side changed it last (`m`, stamped
   by the client), accessories match by name, and a finished workout stays finished. The
   merged copy comes back in `merged` so the device adopts it. Nothing is rejected.
+- **A reset workout stays reset.** Resetting empties the document and marks it `resetAt`
+  rather than deleting it. In a merge, whatever the other copy held up to that moment is
+  dropped and anything logged after it is kept. The emptied copy is always in history.
 - **Config is newest-push-wins**, with the replaced copy in history.
 
 The one cost of merging: a set cleared on one device while the other device still had it

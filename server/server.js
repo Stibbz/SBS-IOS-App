@@ -216,13 +216,41 @@ function mergeHolder(a, b) {
   return out;
 }
 
+/**
+ * A workout that was reset on another device, from a copy that had not heard:
+ * whatever it held up to the reset goes, and anything logged after it stays.
+ */
+function sinceReset(s, resetAt) {
+  const later = (x) => stamp(x) > resetAt;
+  const holder = (h) => {
+    if (!isObj(h)) return null;
+    const sets = (h.sets || []).map((x) => (later(x) ? x : { weight: null, reps: null, done: false, at: null }));
+    if (later(h)) return { ...h, sets };
+    if (!(h.sets || []).some((x) => later(x) && (x.done || x.skipped))) return null;
+    const { name, target, planned, adhoc } = h;
+    return { name, target, planned, adhoc, sets };
+  };
+  const out = later(s) ? { ...s } : {};
+  out.startedAt = s.startedAt > resetAt ? s.startedAt : null;
+  out.finishedAt = s.finishedAt > resetAt ? s.finishedAt : null;
+  out.lifts = {};
+  for (const [id, h] of Object.entries(s.lifts || {})) { const kept = holder(h); if (kept) out.lifts[id] = kept; }
+  out.upperBack = holder(s.upperBack);
+  out.accessories = (s.accessories || []).map(holder).filter(Boolean);
+  return out;
+}
+
 function mergeSession(server, client) {
   if (!isObj(server)) return client;
   if (!isObj(client)) return server;
+  const resetServer = Number(server.resetAt) || 0, resetClient = Number(client.resetAt) || 0;
+  if (resetServer > resetClient) client = sinceReset(client, resetServer);
+  else if (resetClient > resetServer) server = sinceReset(server, resetClient);
   const newer = stamp(client) >= stamp(server) ? client : server;
   const older = newer === client ? server : client;
   const out = { ...older, ...newer };
   out.m = Math.max(stamp(server), stamp(client)) || undefined;
+  out.resetAt = Math.max(resetServer, resetClient) || undefined;
   // Finished stays finished: a workout ended on one device is not reopened by the other.
   out.finishedAt = newer.finishedAt ?? older.finishedAt ?? null;
   out.startedAt = Math.min(...[server.startedAt, client.startedAt].filter((v) => Number(v) > 0)) || null;
@@ -355,7 +383,9 @@ function push(user, incoming, device) {
       const base = doc.baseRev == null ? null : Number(doc.baseRev);
       // On top of the current copy (or a brand-new document): take it as sent.
       if (!existing || (base != null && base === existing.rev)) {
-        archive(user, existing, device, now, false);
+        // A reset is always filed, however fresh the copy it empties.
+        const wasReset = !!body?.resetAt && !!existing && body.resetAt !== JSON.parse(existing.body)?.resetAt;
+        archive(user, existing, device, now, wasReset);
         const rev = nextRev();
         upsertDoc.run(user, doc.id, JSON.stringify(body), updatedAt, rev, device || null);
         applied.push({ id: doc.id, rev });

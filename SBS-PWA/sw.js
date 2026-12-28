@@ -14,7 +14,7 @@
 // v44 implement drawings in avatars; accessories draw their loading.
 // v45 the new design trial (ux.js, ux.css). v46 it is the design; gear.js drawings.
 // v54 a new device waits for its log instead of offering setup.
-const CACHE = 'sbs-hypertrophy-v54';
+const CACHE = 'sbs-hypertrophy-v55';
 const SHELL = [
   './',
   './index.html',

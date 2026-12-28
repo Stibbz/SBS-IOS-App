@@ -1181,6 +1181,7 @@ function renderPastRecord(root, week, dayIndex) {
   const head = el('div', 'page-head');
   head.appendChild(el('h1', null, at ? fmtDate(new Date(at), { weekday: 'short', day: 'numeric', month: 'short' }) : 'Past workout'));
   head.appendChild(el('div', 'page-sub', `${days()[dayIndex].name}, week ${week}${session.finishedAt ? '' : ', not finished'}`));
+  holdToReset(head, week, dayIndex);
   root.appendChild(head);
 
   const vol = stats.volume >= 1000 ? `${(stats.volume / 1000).toFixed(1)}<small> t</small>` : `${Math.round(stats.volume)}<small> ${esc(state.profile.units)}</small>`;
@@ -1201,6 +1202,7 @@ function renderPastRecord(root, week, dayIndex) {
   root.appendChild(list);
   if (session.notes) root.appendChild(el('div', 'ex-note', session.notes));
   root.appendChild(btn('btn ghost block', 'Correct this workout', () => correctPast(week, dayIndex)));
+  root.appendChild(el('p', 'muted small hold-hint', 'To reset this workout, hold the date at the top.'));
 }
 
 function renderToday(root) {
@@ -1238,6 +1240,7 @@ function renderToday(root) {
   head.appendChild(el('div', 'page-eyebrow', `${dayDateLabel(week, activeDay)} · ${weekLabel(week)}${rampNote(week)}`));
   const when = past && sessionTime(session);
   head.appendChild(el('h1', null, when ? `Correcting ${fmtDate(new Date(when), { day: 'numeric', month: 'short' })}` : `${day.name} · Week ${week}`));
+  holdToReset(head, week, activeDay);
   root.appendChild(head);
   const note = pastNote(week, activeDay);
   if (note) root.appendChild(note);
@@ -1294,6 +1297,12 @@ function renderToday(root) {
     notesCard.appendChild(btn('btn ghost block', 'Finish workout early', () => toggleFinish(week, activeDay)));
   }
   root.appendChild(notesCard);
+  // An emptied workout is in no list, so the way back to its old copy is here.
+  if (session.resetAt && !running && !past && store.serverUrl && store.history) {
+    const old = btn('link-btn', 'Earlier versions', () => openVersionsSheet(week, activeDay));
+    old.style.cssText = 'display:block;margin:0 auto';
+    root.appendChild(old);
+  }
   setTimeout(scrollPendingItem, 30);
 }
 
@@ -3129,6 +3138,74 @@ const pastName = (p) => {
   return `${days()[p.dayIndex]?.name || 'Workout'}, week ${p.week}${at ? ` (${fmtDate(new Date(at), { weekday: 'short', day: 'numeric', month: 'short' })})` : ''}`;
 };
 
+/* ---------- Starting a workout over --------------------------------------- */
+
+/** Holding a workout, wherever it shows, offers to reset it once something is logged. */
+function holdToReset(node, week, dayIndex) {
+  if (!sessionStarted(week, dayIndex)) return;
+  node.classList.add('can-hold');
+  onHold(node, () => openResetSheet(week, dayIndex));
+}
+
+function openResetSheet(week, dayIndex) {
+  const session = state.sessions[sessionKey(week, dayIndex)];
+  const sets = summariseSession(week, dayIndex).setsDone;
+  const doc = store.docs?.get(`session:${sessionKey(week, dayIndex)}`);
+  const kept = store.serverUrl && doc && !doc.dirty ? ' Your server keeps a copy.' : '';
+  openConfirmSheet('Reset this workout?',
+    `${pastName({ key: sessionKey(week, dayIndex), week, dayIndex })}. ${sets ? `This clears ${sets === 1 ? 'the 1 logged set' : `all ${sets} logged sets`}` : 'This clears what was logged'}`
+    + `${session.finishedAt ? ' and marks the workout as not done' : ''}. Notes and heart rate go too, and later weights are worked out again without it.${kept}`,
+    () => resetWorkout(week, dayIndex), 'Reset');
+}
+
+/**
+ * Empty a workout, as if it was never opened. The document stays, carrying
+ * `resetAt`: a deleted one would come back from the next device that still
+ * had it, while this tells the server's merge what the reset covers.
+ */
+function resetWorkout(week, dayIndex) {
+  const key = sessionKey(week, dayIndex);
+  const before = JSON.stringify(state.sessions[key]);
+  const beforeHr = state.hrSessions[key];
+  const a = activeWorkout();
+  if (a && a.week === week && a.dayIndex === dayIndex) { stopRest(); hr.sessionSamples = []; }
+  const resetAt = Date.now();
+  delete state.sessions[key];
+  delete state.hrSessions[key];
+  ensureSession(week, dayIndex).resetAt = resetAt;
+  pastEdits.delete(key);
+  if (fixingPast === key) fixingPast = null;
+  openWorkouts.delete(`${cycleNo()}:${week}-${dayIndex}`);
+  activeItem = null;
+  if (['today', 'exercise', 'summary'].includes(view)) view = 'home';
+  const settle = () => { refreshCarried(week, dayIndex); save(); invalidateTm(); render(); };
+  settle();
+  undoToast('Workout reset', () => {
+    // Keeps the mark, so what comes back counts as newer than the reset.
+    state.sessions[key] = { ...JSON.parse(before), resetAt };
+    if (beforeHr) state.hrSessions[key] = beforeHr;
+    settle();
+  });
+}
+
+/** Later workouts opened but not started may show weights carried over from this one. */
+function refreshCarried(week, dayIndex) {
+  for (const { session, week: w, dayIndex: d } of cycleSessions()) {
+    if (w < week || (w === week && d <= dayIndex) || !days()[d] || sessionStarted(w, d)) continue;
+    const refresh = (h, slot) => {
+      if (!h?.name || h.sets.some((x) => handled(x) || x.weight != null)) return;
+      const from = carryForward(w, d, slot, h.name, h.sets.length);
+      h.sets.forEach((x, i) => {
+        const s = from[i] || from[from.length - 1];
+        x.prevWeight = s?.prevWeight ?? null;
+        x.prevReps = s?.prevReps ?? null;
+      });
+    };
+    refresh(session.upperBack, 'upperBack');
+    for (const x of session.accessories || []) refresh(x, 'accessory');
+  }
+}
+
 /** Leaving with changes: save, reset, or stay. Closing the sheet stays. */
 function openPastSheet(list, leave) {
   openSheet('You changed a past workout', (panel) => {
@@ -3350,6 +3427,7 @@ function renderHome(root) {
     const done = !live && sessionDone(w, i);
     const isNext = next && next.week === w && next.dayIndex === i;
     const t = btn(`week-tile${isNext ? ' is-next' : ''}${done ? ' is-done' : ''}${live ? ' is-live' : ''}`, null, () => goToDay(w, i));
+    holdToReset(t, w, i);
     const date = scheduleDate(w, i);
     const stats = summariseSession(w, i);
     t.innerHTML = `<span class="muted">${esc(date ? fmtDate(date, { weekday: 'short' }) : (state.config.schedule[i] || ''))}</span>`
@@ -3455,6 +3533,7 @@ function workoutList(rows) {
     const wrap = el('div', `wk${open ? ' open' : ''}`);
     const row = btn('list-row', null, () => { toggleIn(openWorkouts, key); render(); });
     row.setAttribute('aria-expanded', String(open));
+    holdToReset(row, r.week, r.dayIndex);
     const text = el('span', 'grow');
     const vol = st.volume >= 1000 ? `${(st.volume / 1000).toFixed(1)} t` : `${Math.round(st.volume)} ${state.profile.units}`;
     text.innerHTML = `<b>${esc(r.at ? fmtDate(new Date(r.at), { weekday: 'short', day: 'numeric', month: 'short' }) : days()[r.dayIndex].name)}</b>`
@@ -3665,6 +3744,7 @@ function renderSummary(root) {
   hero.appendChild(check);
   hero.appendChild(el('div', 'page-eyebrow', `Week ${week} · ${day.name}${session.finishedAt ? ` · ${fmtDate(new Date(session.finishedAt))}` : ''}`));
   hero.appendChild(el('h1', null, old ? 'Past workout' : session.finishedAt ? 'Workout complete' : 'Workout so far'));
+  holdToReset(hero, week, dayIndex);
   root.appendChild(hero);
   const note = old && pastNote(week, dayIndex);
   if (note) root.appendChild(note);

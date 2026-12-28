@@ -296,6 +296,60 @@ const ok = (cond, label) => {
       ok(!p.errors.length, `No page errors ${p.errors}`);
     },
 
+    async reset() {
+      const p = await open(phone);
+      const sheet = () => p.locator('#sheet.open').count();
+      const at = (k) => p.evaluate((key) => { const s = state.sessions[key]; return `${!!s.finishedAt} ${sessionStarted(...key.split('-').map(Number))} ${!!s.resetAt}`; }, k);
+      const name = await p.evaluate(() => { const r = loggedWorkouts()[0]; return `${r.week}-${r.dayIndex}`; });
+      const [w, d] = name.split('-').map(Number);
+      const content = () => p.evaluate((k) => loggedContent(state.sessions[k]), name);
+      const was = await content();
+      const maxes = () => p.evaluate(() => JSON.stringify(E.allSlots(programId()).map((s) => (hasTm(s.id) ? trainingMax(s.id, 20) : 0))));
+      const tms = await maxes();
+      const row = '.wk-list .list-row';
+      const count = await p.evaluate(() => loggedWorkouts().length);
+      await p.locator(row).first().evaluate((n) => n.scrollIntoView({ block: 'center' }));
+      await press(p, row, 150);
+      ok(!await sheet() && await p.locator('.wk.open').count() === 1, 'A tap on a past workout still opens it');
+      await press(p, row, 600);
+      ok(await sheet() === 1 && /Reset this workout.*logged sets.*not done/s.test(await p.textContent('.sheet')), 'Holding it warns first');
+      if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/warning.png` });
+      await p.click('.sheet .btn:has-text("Cancel")');
+      await settle(p);
+      ok(await content() === was, 'Cancel changes nothing');
+      await press(p, row, 600);
+      await press(p, '.sheet .btn.danger', 300);
+      ok(await sheet() === 1 && await content() === was, 'Letting go early changes nothing');
+      await p.waitForTimeout(300);
+      await press(p, '.sheet .btn.danger', 1000);
+      ok(await at(name) === 'false false true' && await p.evaluate(() => loggedWorkouts().length) === count - 1, 'Holding Reset empties it and takes it off the list');
+      ok(await maxes() !== tms, 'and the training maxes are worked out without it');
+      await p.click('.toast.undo button');
+      await settle(p);
+      ok(await content() === was && await maxes() === tms, 'Undo brings all of it back');
+
+      await p.evaluate(([a, b]) => goToDay(a, b), [w, d]);
+      await settle(p);
+      if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/record.png`, fullPage: true });
+      await press(p, '.page-head', 600);
+      await p.click('.sheet .btn.danger');
+      ok(await at(name) === 'true true true' && await sheet() === 1, 'One tap on Reset is not enough');
+      await p.click('.sheet .btn.danger');
+      await settle(p);
+      ok(await at(name) === 'false false true' && await p.evaluate(() => view) === 'home', 'A second tap is, and lands on Home');
+
+      // The workout under way (the Undo toast would cover the title)
+      await p.evaluate(() => { document.querySelector('.toast')?.remove(); const n = nextWorkout(); goToDay(n.week, n.dayIndex); });
+      await settle(p);
+      await press(p, '.page-head', 600);
+      ok(!await sheet(), 'Nothing logged, nothing to reset');
+      await p.evaluate(() => { const id = days()[activeDay].lifts[0]; const e = ensureLiftEntry(currentWeek(), activeDay, id); e.sets[0] = { weight: 50, reps: 5, done: true, at: Date.now() }; ensureSession(currentWeek(), activeDay).startedAt = Date.now(); startRest({}); save(); render(); });
+      await press(p, '.page-head', 600);
+      await press(p, '.sheet .btn.danger', 1000);
+      ok(await p.evaluate(() => !activeWorkout() && !rest.active), 'Resetting the active workout ends it and its rest timer');
+      ok(!p.errors.length, `No page errors ${p.errors}`);
+    },
+
     async plates() {
       const p = await open(phone);
       await p.click('.ux-load');

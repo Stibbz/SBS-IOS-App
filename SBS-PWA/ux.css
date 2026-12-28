@@ -221,11 +221,12 @@ html[data-past] :is(.ex-stack, .sets-list) { filter: saturate(0.3); }
 /* Fixed shares, so the button never moves under a finger when its words change */
 .btn-row .btn.hold { flex: 1 1 0; min-width: 0; padding: 0 12px; }
 
+.hold-hint { text-align: center; }
 .swipe { position: relative; }
 .swipe.open, .swipe.moving { overflow: hidden; }
 .swipe > :not(.swipe-del) { position: relative; transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .swipe-handle { touch-action: pan-y; }
-.set, .ex-card-head { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.set, .ex-card-head, .can-hold { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .swipe-del { position: absolute; right: 0; top: 4px; bottom: 4px; width: 108px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 0.86rem; font-weight: 700; text-align: center; visibility: hidden; }
 .swipe.open .swipe-del, .swipe.moving .swipe-del { visibility: visible; }
 .set-reps { position: relative; }
