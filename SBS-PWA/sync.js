@@ -279,6 +279,8 @@ class Store {
     this.listeners = new Set();
     this.lastIncoming = new Set(); // ids the last sync replaced with server copies
     this._snapshots = new Map(); // id -> JSON string at last write, to detect changes
+    this._held = new Map();     // id -> { rev, snap } the app still shows, while docs already has a newer copy
+    this._unwritten = new Set(); // ids this device could not store yet
     this._timer = null;
     this.device = null;         // a random id for this browser, so the server can tell devices apart
     // A fresh connection earns a fresh set of quick retries.
@@ -302,6 +304,8 @@ class Store {
       // request over it.
       online: navigator.onLine && this.errorKind !== 'offline',
       pending,
+      // Changes that exist only in the open app: this device could not store them.
+      unsaved: this._unwritten.size > 0,
       syncing: this.syncing,
       lastSyncAt: this.lastSyncAt,
       error: this.errorKind === 'offline' ? null : this.lastError,
@@ -310,11 +314,23 @@ class Store {
     };
   }
 
+  /**
+   * A newer copy of a document is about to replace the one on screen. Until the
+   * app takes it in (toState), remember what the screen was built from: an edit
+   * made there must go up as a change to that copy, so the server merges the
+   * two, and never as a change to the newer one, which would undo it.
+   */
+  _hold(id) {
+    if (this._held.has(id)) return;
+    this._held.set(id, { rev: this.docs.get(id)?.rev ?? null, snap: this._snapshots.get(id) });
+  }
+
   /* ---- startup --------------------------------------------------------- */
 
   async init(defaults) {
     this.dbName = dbNameFor(this.profile, currentLogin());
-    this.db = await idbOpen(this.dbName);
+    this.db = await this._openDb();
+    this._listenToTabs();
 
     const all = (await idbTx(this.db, 'docs', 'readonly', (os) => os.getAll())) || [];
     for (const row of all) this.docs.set(row.id, row);
@@ -408,7 +424,8 @@ class Store {
       // predates them, so writing it back would undo the other device's edit.
       if (except?.has(id)) continue;
       let serialised = JSON.stringify(body);
-      const before = this._snapshots.get(id);
+      const held = this._held.get(id);
+      const before = held ? held.snap : this._snapshots.get(id);
       if (before === serialised) continue;
       if (id.startsWith('session:')) {
         // Stamp the live state's own objects, so the stamps stay with it.
@@ -422,20 +439,73 @@ class Store {
         serialised = JSON.stringify(body);
       }
       this._snapshots.set(id, serialised);
-      const row = { id, body, updatedAt: now, dirty: 1, rev: this.docs.get(id)?.rev ?? null };
+      const row = { id, body, updatedAt: now, dirty: 1, rev: (held || this.docs.get(id))?.rev ?? null };
+      if (held) held.snap = serialised;
       this.docs.set(id, row);
       changed.push(row);
     }
     if (!changed.length) return;
 
-    await this._writeDocs(changed);
-    this._emit('local');
-    this.scheduleSync(1500);
+    // A device that cannot store it can still send it, so sync either way.
+    try { await this._writeDocs(changed); } finally {
+      this._emit('local');
+      this.scheduleSync(1500);
+    }
   }
 
   async _writeDocs(rows) {
-    if (!this.db || !rows.length) return;
-    await idbTx(this.db, 'docs', 'readwrite', (os) => { for (const r of rows) os.put(r); });
+    if (!rows.length) return;
+    // Along with anything an earlier write could not store.
+    const ids = new Set([...this._unwritten, ...rows.map((r) => r.id)]);
+    for (const id of ids) this._unwritten.add(id);
+    const put = (os) => { for (const id of ids) if (this.docs.has(id)) os.put(this.docs.get(id)); };
+    try {
+      if (!this.db) throw new Error('No database');
+      await idbTx(this.db, 'docs', 'readwrite', put);
+    } catch {
+      // iOS can drop the connection while the app is in the background, and
+      // every write after that fails. A fresh connection works again.
+      this.db = await this._openDb();
+      await idbTx(this.db, 'docs', 'readwrite', put);
+    }
+    for (const id of ids) this._unwritten.delete(id);
+    this._tabs?.postMessage('changed');
+  }
+
+  async _openDb() {
+    const db = await idbOpen(this.dbName);
+    db.onversionchange = () => db.close();
+    return db;
+  }
+
+  /* ---- other tabs ------------------------------------------------------ */
+
+  /** Tabs of one browser share the database, so each takes in what another wrote. */
+  _listenToTabs() {
+    if (typeof BroadcastChannel === 'undefined' || this._tabs) return;
+    this._tabs = new BroadcastChannel(`sbs-tabs:${this.dbName}`);
+    this._tabs.onmessage = (ev) => {
+      if (ev.data === 'wiped') location.reload();
+      else this.readOtherTabs().catch(() => {});
+    };
+  }
+
+  async readOtherTabs() {
+    if (!this.db) return;
+    const rows = (await idbTx(this.db, 'docs', 'readonly', (os) => os.getAll())) || [];
+    let changed = false;
+    for (const row of rows) {
+      const ours = this.docs.get(row.id);
+      if (ours && row.updatedAt <= ours.updatedAt && (row.rev || 0) <= (ours.rev || 0)) continue;
+      const body = JSON.stringify(row.body);
+      if (!ours || JSON.stringify(ours.body) !== body) {
+        this._hold(row.id);
+        this._snapshots.set(row.id, body);
+        changed = true;
+      }
+      this.docs.set(row.id, row);
+    }
+    if (changed) this._emit('remote');
   }
 
   async _setMeta(k, v) {
@@ -510,6 +580,7 @@ class Store {
       if (local?.dirty && !(first && doc.id === 'config' && isSetUp(doc.body))) continue;
       if (local && local.rev != null && local.rev === doc.rev) continue;
       const row = { id: doc.id, body: doc.body, updatedAt: doc.updatedAt, dirty: 0, rev: doc.rev ?? null };
+      this._hold(doc.id);
       this.docs.set(doc.id, row);
       this._snapshots.set(doc.id, JSON.stringify(doc.body));
       incoming.push(row);
@@ -581,6 +652,7 @@ class Store {
           const row = this.docs.get(r.id);
           if (row && row.updatedAt !== sent.get(r.id)) { clean.push(row); continue; }
           const next = { id: r.id, body: r.body, updatedAt: r.updatedAt, dirty: 0, rev: r.rev };
+          this._hold(r.id);
           this.docs.set(r.id, next);
           this._snapshots.set(r.id, JSON.stringify(r.body));
           clean.push(next);
@@ -668,6 +740,7 @@ class Store {
       body: JSON.stringify({ id, rev, device: this.device || undefined })
     });
     const row = { id: doc.id, body: doc.body, updatedAt: doc.updatedAt, dirty: 0, rev: doc.rev };
+    this._hold(doc.id);
     this.docs.set(doc.id, row);
     this._snapshots.set(doc.id, JSON.stringify(doc.body));
     await this._writeDocs([row]);
@@ -682,6 +755,7 @@ class Store {
     for (const [id, row] of this.docs) docMap[id] = row.body;
     const state = docsToState(docMap, defaults);
     this._snapshot(state);
+    this._held.clear();
     return state;
   }
 
@@ -701,7 +775,8 @@ class Store {
     for (const [id, body] of Object.entries(docs)) {
       // Same names the server accepts (VALID_ID there): later cycles are "session:c2:1-0".
       if (!/^(config|session:(c\d{1,3}:)?\d{1,2}-\d{1,2})$/.test(id)) { skipped.push(id); continue; }
-      rows.push({ id, body, updatedAt: now, dirty: 1 });
+      // On top of the copy it replaces: the server keeps that one as an earlier version.
+      rows.push({ id, body, updatedAt: now, dirty: 1, rev: this.docs.get(id)?.rev ?? null });
     }
     if (!rows.length) throw new Error('Nothing importable in that file.');
     for (const r of rows) this.docs.set(r.id, r);
@@ -718,6 +793,9 @@ class Store {
     if (this.device) await this._setMeta('device', this.device);
     this.docs.clear();
     this._snapshots.clear();
+    this._held.clear();
+    this._unwritten.clear();
+    this._tabs?.postMessage('wiped');
     this.lastRev = 0;
     this.lastSyncAt = null;
     this.user = null;

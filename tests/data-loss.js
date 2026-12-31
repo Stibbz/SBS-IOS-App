@@ -160,6 +160,9 @@ const doneCount = (doc) => {
   await tablet.sync(); await phone.sync(); await tablet.sync();
   ok(doneCount(phone.doc(S3)) === 1 && doneCount(tablet.doc(S3)) === 1 && tablet.doc(S3).notes === 'again', 'Sets logged after a reset survive the next merge');
 
+  // Only the owner can make a backup.
+  ok((await fetch(`${base}/api/backup`, { method: 'POST', headers: { 'X-SBS-Profile': 'second' } })).status === 403, 'Other people cannot make a backup');
+
   // 7. A backup taken now opens with every workout intact.
   const b = await api('/api/backup', { method: 'POST' });
   const { DatabaseSync } = require('node:sqlite');

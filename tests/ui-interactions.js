@@ -516,6 +516,63 @@ const ok = (cond, label) => {
       await p.click('[aria-label="Next heavier weight"]');
       ok(/^30.5/.test(await p.textContent('.big-value')), '+ goes to the next weight on the machine');
       ok(!p.errors.length, 'No page errors on the stack page');
+    },
+
+    // Skipped sets, set counts, unsaved text and long names.
+    edges: async () => {
+      const p = await open(phone);
+      ok(await p.evaluate(() => {
+        const s = { weight: null, reps: null, done: false, skipped: true };
+        stepReps(days()[0].lifts[0], s, 8, 1, 'Set 1');
+        return !s.skipped && !s.done && s.reps == null;
+      }), 'Adding a rep to a set skipped before it was lifted puts it back to do');
+
+      ok(await p.evaluate(() => {
+        state = seedLifts(defaultState());
+        state.cycle.startedOn = localDateStr();
+        for (const l of Object.values(state.config.lifts)) l.startTm = 100;
+        const id = days()[0].lifts[0];
+        const plan = liftPlan(id, 1);
+        ensureSession(1, 0).startedAt = Date.now();
+        const e = ensureLiftEntry(1, 0, id);
+        plan.sets.forEach((x, i) => { e.sets[i] = { weight: 60, reps: x.kind === 'repout' ? 14 : x.targetReps, done: true, at: Date.now() }; });
+        save();
+        const before = liftPlan(id, 2).sets[0].weight;
+        setDefaultSets(plan.sets.length + 1);
+        return liftPlan(id, 2).sets[0].weight === before && setCountFor(id, 1) === plan.sets.length;
+      }), 'Another default number of sets leaves logged workouts and their result alone');
+
+      await p.evaluate(() => openPlanAccessorySheet(0, -1));
+      await settle(p);
+      await p.click('#sheet-panel .btn.primary');
+      ok(await p.locator('.field-error').isVisible(), 'An empty name says what is missing');
+      await p.fill('#sheet-panel .text-input >> nth=0', 'Cable fly');
+      ok(await p.locator('.field-error').count() === 0, 'and the message goes once you type');
+      await p.keyboard.press('Escape');
+      await settle(p);
+      await p.click('.toast.undo button');
+      await settle(p);
+      ok(await p.inputValue('#sheet-panel .text-input >> nth=0') === 'Cable fly', 'Text typed in a closed sheet can be brought back');
+      await p.evaluate(() => closeSheet());
+      await settle(p);
+
+      const wide = await p.evaluate(async () => {
+        const id = days()[0].lifts[0];
+        state.config.lifts[id].name = 'Averyveryverylongexercisenamewithoutanyspaces';
+        const bad = [];
+        const views = { home: () => { view = 'home'; render(); }, day: () => goToDay(1, 0), exercise: () => openDetails(`lift:${id}`),
+          plan: () => { view = 'plan'; render(); }, settings: () => { view = 'settings'; render(); }, lift: () => openLift(id), summary: () => openSummary(1, 0) };
+        for (const size of ['16px', '32px']) for (const [name, go] of Object.entries(views)) {
+          document.documentElement.style.fontSize = size;
+          go();
+          await new Promise((r) => setTimeout(r, 350));
+          const out = [...document.querySelectorAll('#app *, #nav *')].some((n) => n.getBoundingClientRect().right > innerWidth + 1 && n.getBoundingClientRect().width && !n.closest('svg, .chip-row:not(.wrap)'));
+          if (out) bad.push(`${name} ${size}`);
+        }
+        return bad.join();
+      });
+      ok(!wide, `A long name and double text size stay on the screen${wide ? `: ${wide}` : ''}`);
+      ok(!p.errors.length, `No page errors on the edges page${p.errors.length ? `: ${p.errors[0]}` : ''}`);
     }
   };
   await Promise.all(Object.entries(jobs).map(([name, run]) => run().catch((e) => ok(false, `${name}: ${e.message.split('\n')[0]} ${(e.stack.match(/ui-interactions.js:\d+/) || [''])[0]}`))));

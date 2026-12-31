@@ -17,7 +17,8 @@
 // v56 the week 0 workout (week0.js).
 // v57 weights entered per machine.
 // v58 swap, skip and superset exercises; Novice screens; spreadsheet export.
-const CACHE = 'sbs-hypertrophy-v58';
+// v59 sets shared between tabs and kept when storage fails; second bug hunt.
+const CACHE = 'sbs-hypertrophy-v59';
 const SHELL = [
   './',
   './index.html',

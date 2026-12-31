@@ -14,4 +14,4 @@ The short version, if you read nothing else:
    whitelist to enforce this — do not `git add -f` around it.
 3. **`SBS-PWA/engine.js` implements someone else's training program.** Its `selfTest()`
    must keep passing; wrong numbers mean the user lifts wrong weights.
-4. **Dark theme only. LAN only. No telemetry. No dependencies without a reason.**
+4. **Dark theme only. Never reachable without the login proxy. No telemetry. No dependencies without a reason.**

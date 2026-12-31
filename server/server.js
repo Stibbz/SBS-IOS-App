@@ -607,7 +607,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, rev: currentRev(), docs: count });
     }
 
-    if (url.pathname.startsWith('/api/') && url.pathname !== '/api/backup') {
+    if (url.pathname.startsWith('/api/')) {
       const user = resolveUser(req);
 
       if (url.pathname === '/api/whoami' && req.method === 'GET') {
@@ -654,13 +654,14 @@ const server = http.createServer(async (req, res) => {
         const device = typeof payload?.device === 'string' ? payload.device.slice(0, 64) : null;
         return send(res, 200, restore(user.id, String(payload?.id || ''), payload?.rev, device));
       }
-    }
 
-    if (url.pathname === '/api/backup' && req.method === 'POST') {
-      const target = backup();
-      return target
-        ? send(res, 200, { ok: true, file: path.basename(target) })
-        : send(res, 500, { error: 'backup failed' });
+      if (url.pathname === '/api/backup' && req.method === 'POST') {
+        if (user.id !== 'default') return send(res, 403, { error: 'only the owner can make a backup' });
+        const target = backup();
+        return target
+          ? send(res, 200, { ok: true, file: path.basename(target) })
+          : send(res, 500, { error: 'backup failed' });
+      }
     }
 
     if (url.pathname.startsWith('/api/')) {

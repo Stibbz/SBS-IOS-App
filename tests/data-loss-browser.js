@@ -94,6 +94,55 @@ const syncNow = (page) => page.evaluate(async () => {
   const after = await a.page.evaluate((key) => store.history(`session:${key}`), KEY);
   ok(after.versions.length === h.versions.length + 1, 'Restoring keeps the copy it replaced');
 
+  // 3b. Sets from another device arrive while a sheet is open here; the sheet is then saved.
+  await syncNow(a.page); await syncNow(b.page);
+  const squats = (await sets(b.page)).squat || 0;
+  await a.page.evaluate((key) => {
+    const s = state.sessions[key];
+    openNumberSheet({ title: 'Open sheet', value: 1, step: 1, onSave() { s.lifts.row = { sets: [{ weight: 50, reps: 9, done: true, at: Date.now() }] }; save(); } });
+  }, KEY);
+  await logSet(b.page, 'squat', 101, 4);
+  await syncNow(b.page);
+  await a.page.evaluate(async () => { while (store.syncing) await new Promise((r) => setTimeout(r, 10)); await store.sync(); });
+  await a.page.click('#sheet-panel .btn.primary');
+  await a.page.waitForTimeout(200);
+  await syncNow(a.page); await syncNow(b.page);
+  const s3 = await sets(b.page);
+  ok(s3.squat === squats + 1 && s3.row === 1, `Saving an open sheet keeps the sets that came in behind it ${JSON.stringify(s3)}`);
+
+  // 3c. Two tabs on one device, offline, share one store.
+  const tab2 = await a.ctx.newPage();
+  await tab2.goto(url);
+  await tab2.waitForFunction(() => typeof store !== 'undefined' && !!store.device && !!document.querySelector('h1'));
+  await tab2.waitForTimeout(300);
+  await a.ctx.setOffline(true);
+  await logSet(a.page, 'curl', 10, 12);
+  await a.page.waitForTimeout(150);
+  await logSet(tab2, 'curl', 11, 11);
+  await a.page.waitForTimeout(150);
+  ok((await sets(tab2)).curl === 2 && (await sets(a.page)).curl === 2, 'Two tabs see each other\'s sets');
+  await tab2.close();
+
+  // 3d. iOS drops the database connection while the app is in the background.
+  await a.page.evaluate(() => store.db.close());
+  await logSet(a.page, 'curl', 12, 10);
+  await a.page.waitForTimeout(150);
+  await a.ctx.close();
+  a = await open('phone');
+  ok((await sets(a.page)).curl === 3, 'A set logged after the database connection dropped is still written');
+  const told = await a.page.evaluate(async (key) => {
+    const real = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = () => { throw new DOMException('full', 'QuotaExceededError'); };
+    state.sessions[key].notes = 'x'; save();
+    await new Promise((r) => setTimeout(r, 200));
+    const during = store.status().unsaved;
+    IDBDatabase.prototype.transaction = real;
+    state.sessions[key].notes = 'xy'; save();
+    await new Promise((r) => setTimeout(r, 200));
+    return [during, store.status().unsaved];
+  }, KEY);
+  ok(told[0] === true && told[1] === false, `A save the phone refuses is reported, and cleared once it works ${told}`);
+
   // 4. A device that has not synced yet waits, and never sends blank settings.
   await a.page.evaluate(() => {
     for (const slot of E.EVERY_SLOT) if (state.config.lifts[slot.id]) state.config.lifts[slot.id].startTm = 60;

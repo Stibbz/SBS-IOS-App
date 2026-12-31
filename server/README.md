@@ -9,11 +9,12 @@ docker compose up -d
 
 Then open `http://<server-ip>:8788` on either device.
 
-## LAN only
+## No login of its own
 
-**There is no authentication.** Anyone who can reach the port can read and overwrite
-everything. That is a deliberate trade for a single-user app on a private network — do
-not port-forward it, and do not put it behind a public hostname.
+**The server does not authenticate anyone.** Whoever can reach the port can read and
+overwrite everything, so never port-forward it. To use it away from home, put it behind a
+reverse proxy that asks for a login first, and set `USER_HEADER` (the header in which that
+proxy names the user) and `OWNER_USER` so each login gets its own log.
 
 ## How sync works
 
@@ -62,7 +63,7 @@ browser killed straight after a tap (needs Playwright; not run in CI).
 | `POST /api/push` | `{ device, docs: [{id, body, updatedAt, baseRev}] }` → `{ rev, applied: [{id, rev}], merged: [{id, body, updatedAt, rev}], rejected }` (rejected only for bad ids) |
 | `GET /api/history?id=<doc>` | `{ current, versions: [{rev, updatedAt, device, replacedAt, sets, finished}] }` |
 | `POST /api/restore` | `{ id, rev, device }` → the old copy becomes current; the replaced one is kept |
-| `POST /api/backup` | Force a backup now |
+| `POST /api/backup` | Force a backup now (owner only) |
 
 Everything else is served as a static file from `SBS-PWA/`.
 

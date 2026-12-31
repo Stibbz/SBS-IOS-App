@@ -28,7 +28,7 @@ function defaultState() {
       // Smallest plate on a selectorised stack, for working out the pin.
       stackStep: E.DEFAULT_STACK_STEP.kg,
       hrRest: 60,
-      hrMax: 188,
+      hrMax: 190,
       audioCue: true,
       // 'bell' (a boxing-ring bell, like a round starting) or 'beep'.
       restSound: 'bell',
@@ -104,16 +104,23 @@ function migrateLoading(s) {
    in the same moment share one write. */
 let saveTimer = null;
 function save() {
+  // Whatever changed may move a weight, so none is remembered across a save.
+  invalidateTm();
   if (saveTimer) return;
   saveTimer = 1;
   queueMicrotask(() => { if (saveTimer) flushSave(); });
 }
 
 /** Write now rather than after the debounce: the page is going away. */
+let saveFailed = false;
 function flushSave() {
   clearTimeout(saveTimer);
   saveTimer = null;
-  return store.persist(state).catch((err) => console.warn('Could not save.', err));
+  return store.persist(state).catch((err) => {
+    console.warn('Could not save.', err);
+    if (!saveFailed) toast('This phone could not store your last change. Keep the app open.', 5000);
+    saveFailed = true;
+  }).then(() => { if (!store.status().unsaved) saveFailed = false; });
 }
 
 const isConfigured = () =>
@@ -194,6 +201,17 @@ function liftEntryIn(week, liftId) {
 
 function setsFor(liftId) {
   return Number(state.config.lifts[liftId]?.sets) || Number(state.config.sets) || E.PROGRAMS[programId()].sets;
+}
+
+/** A new default is for workouts to come: the last set of those already logged stays the last set. */
+function setDefaultSets(n) {
+  if (!isNovice()) for (const { session } of cycleSessions()) {
+    for (const [id, e] of Object.entries(session.lifts || {})) {
+      if (!(Number(e.setCount) >= 1) && e.sets?.some(handled)) e.setCount = setsFor(id);
+    }
+  }
+  state.config.sets = n;
+  save();
 }
 
 /** Set count for one lift in one session. The sets dropdown on the workout
@@ -2063,6 +2081,14 @@ function stepReps(id, s, planned, by, label) {
   }
   if (to < 0) return;
   document.querySelector('.toast.undo')?.remove();
+  if (s.skipped && s.weight == null) {
+    // Skipped before it was ever lifted: back on the list, not one rep of nothing.
+    delete s.skipped;
+    Object.assign(s, { done: false, reps: null });
+    say(`${label}: back to do`);
+    countChanged();
+    return;
+  }
   Object.assign(s, { done: to > 0, reps: to > 0 ? to : null });
   if (to > 0) { delete s.skipped; if (!s.at) s.at = logTime(); } else s.skipped = true;
   say(to > 0 ? `${label}: ${to} reps` : `${label}: 0 reps, skipped`);
@@ -2470,7 +2496,7 @@ function openSetCountPicker(week, dayIndex, liftId) {
       sub: taken ? `Set ${n} is already logged as a normal set` : n === base ? 'Program default' : `${n - 1} normal + last set` });
   }
   pickerSheet(`${state.config.lifts[liftId].name} sets`, items, current, (n) => {
-    entry.setCount = n === base ? null : n;
+    entry.setCount = n === base && !entry.sets.some(handled) ? null : n;
     // Drop empty, unticked rows past the new count; logged ones stay as extras.
     while (entry.sets.length > n) {
       const last = entry.sets[entry.sets.length - 1];
@@ -2526,6 +2552,7 @@ function freeTools(tools, week, it) {
   const holder = it.holder;
   if (it.kind === 'ub') {
     const pick = btn(`chip-btn${holder.name ? '' : ' on'}`, null, () => {
+      if (holder.name && holder.sets.some((x) => x.done)) { startedAlert(holder.name); return; }
       const items = [{ value: '', label: 'None this session' }]
         .concat(E.UPPER_BACK_OPTIONS.map((n) => ({ value: n, label: n })));
       pickerSheet('Upper back', items, holder.name, (name) => {
@@ -2540,7 +2567,8 @@ function freeTools(tools, week, it) {
     pick.innerHTML = chevron(holder.name || 'Choose exercise');
     tools.appendChild(pick);
   } else {
-    tools.appendChild(btn('chip-btn', 'Swap', () => openAccessoryNameSheet(holder.name, (name) => {
+    const lifted = holder.sets.some((x) => x.done);
+    tools.appendChild(btn('chip-btn', lifted ? 'Rename' : 'Swap', () => openAccessoryNameSheet(holder.name, (name) => {
       if (name === holder.name) return;
       holder.name = name;
       if (!holder.sets.some(handled)) holder.sets = carryForward(week, activeDay, 'accessory', name, holder.sets.length || 3);
@@ -2627,15 +2655,26 @@ function accessoryNames() {
 }
 
 /** Choose a previously used accessory with one tap, or type a new one. */
+/** Say what is missing under the field, and put the cursor there. */
+function needName(input) {
+  if (input.getAttribute('aria-invalid') !== 'true') {
+    input.setAttribute('aria-invalid', 'true');
+    const msg = el('div', 'field-error', 'Type a name first.');
+    msg.setAttribute('role', 'alert');
+    input.after(msg);
+    input.addEventListener('input', () => { msg.remove(); input.removeAttribute('aria-invalid'); }, { once: true });
+  }
+  input.focus();
+}
 function openAccessoryNameSheet(current, onPick) {
-  openSheet(current ? 'Rename exercise' : 'Add accessory', (panel) => {
+  openSheet(current ? 'Another exercise' : 'Add accessory', (panel) => {
     const input = el('input', 'text-input');
     input.placeholder = 'Exercise name';
     input.value = current || '';
     input.autocapitalize = 'words';
     const go = btn('btn primary block', current ? 'Save' : 'Add', () => {
       const name = input.value.trim();
-      if (!name) { input.focus(); return; }
+      if (!name) { needName(input); return; }
       closeSheet();
       onPick(name);
     });
@@ -2856,12 +2895,13 @@ function skipRest(week, it, holder) {
 
 /* ---------- Swap a lift: today, or from now on ----------------------------- */
 
+const startedAlert = (name) => alertSheet('Already started', `You logged sets of ${name} in this workout. Swipe those sets away first, or finish them and swap next time.`);
 function openSwapSheet(week, dayIndex, liftId) {
   const entry = ensureLiftEntry(week, dayIndex, liftId);
   const lift = state.config.lifts[liftId];
   const now = entryName(liftId, entry);
   if (entry.sets.some((x) => x.done)) {
-    alertSheet('Already started', `You logged sets of ${now} in this workout. Swipe those sets away first, or finish them and swap next time.`);
+    startedAlert(now);
     return;
   }
   const today = dayItems(week, dayIndex).map((x) => x.name);
@@ -5869,13 +5909,13 @@ function toast(text, ms = 1800) {
 }
 
 /** Say what happened, with a way back for a few seconds. */
-function undoToast(text, undo) {
+function undoToast(text, undo, label = 'Undo') {
   document.querySelector('.toast')?.remove();
   const t = el('div', 'toast undo');
   t.setAttribute('role', 'status');
   t.appendChild(el('span', null, text));
   const gone = setTimeout(() => t.remove(), 4000);
-  t.appendChild(btn(null, 'Undo', () => { clearTimeout(gone); t.remove(); undo(); }));
+  t.appendChild(btn(null, label, () => { clearTimeout(gone); t.remove(); undo(); }));
   document.body.appendChild(t);
 }
 
@@ -6110,7 +6150,7 @@ function openPlanAccessorySheet(dayIndex, index) {
     panel.appendChild(no);
     const go = btn('btn primary block', editing ? 'Save' : 'Add', () => {
       const name = input.value.trim();
-      if (!name) { input.focus(); return; }
+      if (!name) { needName(input); return; }
       const known = guessMuscles(name);
       if (!known.length && !a.muscles?.length) { refuse('Which muscle does it train?', 'Pick its main muscle group so the weekly balance can count it.'); return; }
       const item = { name, sets: Number(a.sets) || 3, reps: a.reps || '8–12', muscles: known.length ? known : a.muscles.slice(0, 1) };
@@ -6178,7 +6218,7 @@ function weekCard(title) {
   incrementRows(card, false);
   card.appendChild(formRow('Sets per exercise', stepper(state.config.sets, {
     step: 1, min: 2, max: 8,
-    onChange: (v) => { state.config.sets = v; save(); render(); }
+    onChange: (v) => { setDefaultSets(v); render(); }
   }), `SBS default for this program: ${E.PROGRAMS[programId()].sets}, the last one to failure`));
   return card;
 }
@@ -6466,7 +6506,7 @@ function renderSettings(root) {
       state.config.schedule[i] || '', (v) => { state.config.schedule[i] = v; save(); render(); })));
   });
   if (!isNovice()) cycle.appendChild(formRow('Sets per exercise', stepper(state.config.sets, {
-    step: 1, min: 2, max: 8, onChange: (v) => { state.config.sets = v; save(); }
+    step: 1, min: 2, max: 8, onChange: setDefaultSets
   }), 'Program default. Each session can override it.'));
   if (!isNovice()) cycle.appendChild(formRow('Single @8 percentage', stepper(Math.round(state.config.singleAt8Pct * 100), {
     step: 1, min: 70, max: 100, fmt: (v) => `${v}%`,
@@ -6614,6 +6654,7 @@ function renderSettings(root) {
 
 function syncSummary() {
   const s = store.status();
+  if (s.unsaved) return { text: 'Not saved', cls: 'warn' };
   if (!s.configured) return { text: 'Local only', cls: 'warn' };
   if (s.syncing) return { text: 'Syncing…', cls: 'busy' };
   if (!s.online) return { text: s.pending ? `Offline · ${s.pending}` : 'Offline', cls: 'warn' };
@@ -6627,6 +6668,7 @@ function syncSummary() {
 /** Changes the server hasn't had for over an hour: worth a warning on Home. */
 function unsentWarning() {
   const s = store.status();
+  if (s.unsaved) return 'This phone can\'t store your changes right now, so they are only in the open app. Keep it open, and free up some space if the phone is full.';
   if (!s.configured || !s.pending || !s.pendingSince) return null;
   const age = Date.now() - s.pendingSince;
   if (age < 60 * 60 * 1000) return null;
@@ -6687,10 +6729,13 @@ function afterRemoteChange() {
   remotePending = false;
   if (saveTimer) {
     saveTimer = null;
-    store.persist(state, { except: store.lastIncoming }).catch(() => {});
+    // Only the blank stand-in of a first sync gives way; other edits are merged.
+    store.persist(state, { except: store.adopting ? store.lastIncoming : null }).catch(() => {});
   }
   // A newer copy from another device is not something you changed here.
   for (const p of [...pastEdits.values()]) if (!pastChanged(p)) pastEdits.delete(p.key);
+  // An undo button still on screen would act on the copy being replaced.
+  document.querySelector('.toast.undo')?.remove();
   state = seedLifts(store.toState(defaultState()));
   invalidateTm();
   render();
@@ -6871,6 +6916,22 @@ function wireRestBar() {
    Sheets
    ========================================================================== */
 
+/* Text typed in a sheet that is then swiped, backed or tapped away is offered
+   back: only its own button means you are done with it. */
+let sheetNow = null;
+const sheetFields = () => [...$('#sheet-panel').querySelectorAll('textarea, input:not([type=file])')].filter((f) => !f.readOnly && !f.closest('.big-value'));
+function dismissSheet() {
+  const now = sheetNow;
+  const typed = sheetFields().map((f) => f.value);
+  const lost = now && typed.some((v, i) => v.trim() && v !== now.start[i]);
+  closeSheet();
+  if (!lost) return;
+  undoToast('Not saved', () => {
+    openSheet(now.title, now.build);
+    sheetFields().forEach((f, i) => { if (typed[i] != null) { f.value = typed[i]; f.dispatchEvent(new Event('input')); } });
+  }, 'Open again');
+}
+
 function openSheet(title, build) {
   const sheet = $('#sheet');
   const panel = $('#sheet-panel');
@@ -6879,7 +6940,7 @@ function openSheet(title, build) {
   panel.scrollTop = 0;
   panel.appendChild(el('div', 'grabber'));
   const head = el('div', 'sheet-head');
-  const close = btn('round-btn', null, closeSheet);
+  const close = btn('round-btn', null, () => dismissSheet());
   close.innerHTML = ICONS.close;
   close.setAttribute('aria-label', 'Close');
   head.appendChild(close);
@@ -6887,6 +6948,7 @@ function openSheet(title, build) {
   head.appendChild(el('span', 'sheet-head-pad'));
   panel.appendChild(head);
   build(panel);
+  sheetNow = { title, build, start: sheetFields().map((f) => f.value) };
   if (!sheet.classList.contains('open')) sheetOpener = document.activeElement;
   sheet.classList.add('open');
   document.body.classList.add('sheet-open');
@@ -7064,6 +7126,11 @@ function openRestoreSheet() {
     ta.style.minHeight = '180px';
     ta.placeholder = '{ ... }';
     panel.appendChild(ta);
+    const no = el('div', 'notice warn', 'That does not look like data from this app. Nothing was changed.');
+    no.setAttribute('role', 'alert');
+    no.hidden = true;
+    ta.oninput = () => { no.hidden = true; };
+    panel.appendChild(no);
     const go = btn('btn primary block', 'Restore', async () => {
       try {
         const parsed = JSON.parse(ta.value);
@@ -7083,7 +7150,8 @@ function openRestoreSheet() {
             + `${skipped} had a name this app doesn't know and ${skipped === 1 ? 'was' : 'were'} left out. Keep the file.`);
         }
       } catch (err) {
-        alertSheet('Could not restore', 'That does not look like data from this app. Nothing was changed.');
+        no.hidden = false;
+        no.scrollIntoView({ block: 'nearest' });
       }
     });
     go.style.marginTop = '12px';
@@ -7546,10 +7614,10 @@ async function boot() {
   G.installDefs();
   wireRestBar();
   $('#sheet').addEventListener('click', (ev) => {
-    if (ev.target.id === 'sheet') closeSheet();
+    if (ev.target.id === 'sheet') dismissSheet();
   });
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && $('#sheet').classList.contains('open')) closeSheet();
+    if (ev.key === 'Escape' && $('#sheet').classList.contains('open')) dismissSheet();
   });
   document.addEventListener('click', primeAudio, true);
 
@@ -7581,7 +7649,7 @@ async function boot() {
     // iOS drops a screen wake lock whenever the page is hidden; take it back
     // if a rest is still running, or the phone sleeps mid-rest.
     if (rest.active) { requestWakeLock(); renderRestBar(); }
-    store.sync().then((s) => { if (s) renderSyncIndicator(); }).catch(() => {});
+    store.readOtherTabs().catch(() => {}).then(() => store.sync()).then((s) => { if (s) renderSyncIndicator(); }).catch(() => {});
   });
 
   // Catch up the moment the network comes back - the walk out of the gym.

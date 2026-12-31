@@ -77,7 +77,7 @@
     if (at > stack.length) { ignorePop++; history.go(stack.length - at); return; }
     if (at === stack.length) return;
     if ($('#sheet').classList.contains('open')) {
-      closeSheet();
+      dismissSheet();
       history.pushState({ ux: stack.length }, '');
       return;
     }
@@ -701,7 +701,7 @@
       if (input.value.trim()) { add(); return; }
       input.classList.add('bad');
       msg.className = 'ux-msg bad';
-      msg.textContent = 'Type a name, or pick a recent one above.';
+      msg.textContent = panel.querySelector('.chip-row:not(.ux-tips)') ? 'Type a name, or pick a recent one above.' : 'Type a name first.';
       if (!calm()) input.animate([0, -7, 6, -4, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 260 });
       input.focus();
     };
@@ -753,7 +753,7 @@
           zone.removeEventListener('pointercancel', up);
           panel.style.transition = '';
           panel.style.transform = '';
-          if (dy > 110 || (dy > 30 && dy / (Date.now() - t0) > 0.6)) closeSheet();
+          if (dy > 110 || (dy > 30 && dy / (Date.now() - t0) > 0.6)) dismissSheet();
         };
         try { zone.setPointerCapture(ev.pointerId); } catch { /* synthetic event */ }
         zone.addEventListener('pointermove', move);

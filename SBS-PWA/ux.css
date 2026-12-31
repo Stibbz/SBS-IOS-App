@@ -260,9 +260,10 @@ html:root .nv-impl { justify-content: flex-start; align-items: center; display: 
 html:root .change-row { min-height: 44px; }
 html:root .ex-card .chip-row:not(.wrap) .chip-btn { padding: 0 11px; }
 html:root .chip-row:not(.wrap) { margin-right: -16px; padding-right: 16px; }
-html:root .nav button { font-size: 0.78rem; color: var(--ink-dim); }
+html:root .nav button { font-size: min(0.78rem, 15px); color: var(--ink-dim); }
 html:root .nav button[aria-current="page"] { color: var(--ink); font-weight: 700; }
 html:root :is(.bar small, .reps-wk, .outcome small, .advice-src) { font-size: 0.8rem; color: var(--ink-dim); opacity: 1; }
+html:root .bar small { font-size: min(0.8rem, 15px); }
 html:root .chart text { font-size: 12px; fill: var(--ink-dim); }
 /* Sets still to come, and finished cards, were dimmed below readable contrast */
 html:root :is(.set:not(.is-done):not(.is-next), .ex-card.is-done:not(.open) .ex-card-head) { opacity: 1; }
