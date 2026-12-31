@@ -158,7 +158,7 @@ function week0Rules() {
   const ul = el('ul');
   for (const t of [
     'Lower the weight slowly. Never go to failure.',
-    'Do no extra sets after the gauge set..',
+    'Do no extra sets after the gauge set.',
     'The weights are guesses. Change one before you log it if it looks wrong for you. On a machine, tap the stack to choose the weights it has.',
     'Rest 2 minutes on the first four exercises and 1 minute on the rest. The timer starts by itself.',
     'Curls, pushdowns and planks: 2 sets at most.',

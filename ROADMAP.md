@@ -21,11 +21,13 @@ kept intact so it can pick up where it stopped.
 
 ## Where we are now
 
-- [x] SBS engine ported from the spreadsheet, 273 self-test assertions passing
+- [x] SBS engine ported from the spreadsheet, 289 self-test assertions passing
 - [x] PWA: set logging, rest timers, plate maths, single @8, progress, 21-week view
 - [x] Phone-first redesign: tap-to-log sets, stepper sheets instead of number fields, rep-out picker that previews the training-max change, per-session set count
 - [x] Home with the next workout and its date, per-exercise history, post-workout summary, training-max projection against actual (`SBS-PWA/demo/build-artifact.js` builds a clickable demo on synthetic data)
 - [x] Return-to-lifting ramp that caps the last set without breaking autoregulation
+- [x] In a workout: swap an exercise (today or for good), skip it, superset two, own rest time, lasting notes, typed weights; a changed weight carries to the next sets
+- [x] Novice Hypertrophy has its own summary, progress and review; the log exports as a spreadsheet; a new cycle can switch program
 - [x] Sync server built and deployed on the always-on home server
 - [x] Offline logging and cross-device sync verified in desktop Chromium
 - [x] Published and usable: <https://claude.ai/artifact/BRChjbdsTaFmmnrqMZSR6d>

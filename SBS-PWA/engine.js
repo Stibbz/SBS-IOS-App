@@ -300,6 +300,31 @@ function noviceNext(st, success, { bodyweight = false, rounding = 2.5, programId
   return { weight: bumped > st.weight + rounding ? bumped : st.weight + rounding, sets: w.startSets, reps: w.startReps };
 }
 
+/**
+ * What a logged Novice week says about the weight, before noviceNext moves it.
+ *
+ * The workbook has one starting weight you type in and assumes you lift what
+ * it lists. In the gym the weight is sometimes changed for the whole exercise:
+ * then that is the weight the week was done at, and the next week goes on from
+ * it, as if it had been typed into the sheet. Sets on both sides of the plan
+ * don't move it, and a set lighter than the week's weight doesn't complete it.
+ * @param {{weight:?number, sets:number, reps:number}} st The week as planned.
+ * @param {?number} planned The weight shown (st.weight on that machine); null for bodyweight.
+ * @param {Array} sets The logged sets, in order.
+ * @returns {{weight:?number, success:boolean}}
+ */
+function noviceWeek(st, planned, sets) {
+  const done = (sets || []).slice(0, st.sets).filter((x) => x && x.done);
+  const hit = (x) => Number(x.reps) >= st.reps;
+  if (planned == null) return { weight: null, success: done.filter(hit).length >= st.sets };
+  const kg = (x) => (x.weight == null ? planned : Number(x.weight));
+  const all = done.map(kg);
+  const lo = Math.min(...all), hi = Math.max(...all);
+  // One set on its own says little; two or more at another weight is a choice.
+  const at = all.length < 2 ? planned : lo > planned + 0.001 ? lo : hi < planned - 0.001 && hi > 0 ? hi : planned;
+  return { weight: at === planned ? st.weight : at, success: done.filter((x) => hit(x) && kg(x) >= at - 0.001).length >= st.sets };
+}
+
 /** The program's TM table as rows of { label, factor } (Quick Setup I5:P6, or H6:K6 for sets to RIR). */
 function tmResponseTable(programId) {
   const p = programOf(programId);
@@ -1112,6 +1137,15 @@ function selfTest() {
   expect('Novice back to 8 reps (P4)', st.reps, 8);
   expect('Novice missed sets repeat', noviceNext({ weight: 50, sets: 4, reps: 10 }, false).sets, 4);
   expect('Novice small weight: at least one increment (N4)', noviceNext({ weight: 20, sets: 5, reps: 12 }, true, { rounding: 5 }).weight, 25);
+  const nw = (planned, ...kgs) => noviceWeek({ weight: planned, sets: 3, reps: 8 }, planned, kgs.map((w) => ({ weight: w, reps: 8, done: true })));
+  expect('Novice week as planned completes', nw(40, 40, 40, 40).success ? 1 : 0, 1);
+  expect('Novice week done heavier goes on from there', nw(40, 45, 45, 45).weight, 45);
+  expect('Novice week done lighter goes on from there', nw(40, 35, 35, 35).weight, 35);
+  expect('Novice week done lighter still completes', nw(40, 35, 35, 35).success ? 1 : 0, 1);
+  expect('Novice one heavier set moves nothing', nw(40, 45, 40, 40).weight, 40);
+  expect('Novice one lighter set does not complete the week', nw(40, 40, 40, 35).success ? 1 : 0, 0);
+  expect('Novice single heavier set and then stopping moves nothing', nw(40, 45).weight, 40);
+  expect('Novice week with a set missing repeats', nw(40, 40, 40).success ? 1 : 0, 0);
   const bw = noviceNext({ weight: null, sets: 5, reps: 6 }, true, { bodyweight: true });
   expect('Novice bodyweight: back to 3 sets after 5 (F5:G5)', bw.sets, 3);
   expect('Novice bodyweight: +1 rep a set (H5)', bw.reps, 7);
@@ -1225,6 +1259,7 @@ const SBSEngine = {
   NOVICE_SLOTS,
   NOVICE_BODYWEIGHT,
   noviceStart,
+  noviceWeek,
   noviceNext,
   allSlots,
   auxSlots,

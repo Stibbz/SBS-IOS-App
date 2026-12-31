@@ -293,6 +293,9 @@
     const week = currentWeek();
     const session = ensureSession(week, activeDay);
     const items = dayItems(week, activeDay);
+    // While another workout is under way, its green bar has this spot.
+    const live = activeWorkout();
+    if (live && !(live.week === week && live.dayIndex === activeDay)) { hideDock(); return; }
     if (session.finishedAt || isPast(week, activeDay) || !items.some((it) => it.total)) { hideDock(); return; }
     if (!dock) {
       dock = el('section', 'ux-dock');
@@ -373,12 +376,12 @@
       const open = items.find((it) => it.key === activeItem);
       const label = row.querySelector('.set-label').textContent;
       const [reps, weight] = [...row.querySelectorAll('.set-main b')].map((b) => b.textContent);
-      const load = weight === 'BW' ? 'bodyweight' : `${weight} ${state.profile.units}`;
+      const load = weight === 'BW' ? 'bodyweight' : weight === '—' ? 'no weight yet' : `${weight} ${state.profile.units}`;
       const asks = /\+$/.test(reps);
       return {
         title: open?.name || 'Next set',
         sub: row.classList.contains('is-warmup') || asks ? `${label}, ${reps} × ${load}` : label,
-        label: row.classList.contains('is-warmup') ? 'Done' : asks ? 'Log last set' : `Log ${reps} × ${weight === 'BW' ? 'BW' : weight}`,
+        label: row.classList.contains('is-warmup') ? 'Done' : weight === '—' ? 'Set the weight' : asks ? 'Log last set' : `Log ${reps} × ${weight === 'BW' ? 'BW' : weight}`,
         aria: `Log ${label.toLowerCase()}: ${reps} reps, ${load}`,
         run: () => row.querySelector('.set-circle').click()
       };

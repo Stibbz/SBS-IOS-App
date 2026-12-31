@@ -78,8 +78,11 @@ With no strap, rest is a fixed countdown:
 | --- | --- |
 | A rep-out set | 4:00 |
 | A main lift normal set | 3:30 |
-| An auxiliary set | 2:40 |
-| An accessory set | 1:30 |
+| An auxiliary set, or a Novice press, row, pull, hinge or squat | 2:40 |
+| An accessory set, or any other Novice exercise | 1:30 |
+
+The Rest chip on an exercise sets its own time, or no timer. In a superset the rest comes
+after both exercises.
 
 With the H10 connected, the app records your peak heart rate during the set, then
 waits until you have dropped most of the way back toward resting:
@@ -118,7 +121,7 @@ the heart icon sheet, as a rough readiness check before you start.
 | Day templates, 2×–6× | the `2x`–`6x` sheets |
 | Deload handling, weeks 7/14/21 | hard-coded in those sheets; no rep out, no TM change |
 
-`engine.js` ships a `selfTest()` that asserts 241 values against known cells of the
+`engine.js` ships a `selfTest()` that asserts 289 values against known cells of the
 workbook — every week-1 working weight on the 3× sheet, the full 21-week intensity
 schedule, both rep tables, the adjustment table, and the worked single-@8 example from
 the instructions. It runs on every launch and logs to the console only if something
@@ -140,6 +143,21 @@ down. Week 1 squat at 70% shows `8+ @ 4 RIR` rather than the raw `12+`.
 
 Both caps are switches in Settings → *Proximity to failure*. Turn them off and you get
 the workbook's behaviour exactly.
+
+### Weights you change yourself
+
+The workbooks assume you lift what they list. In the app you can change a weight, so three
+rules fill that gap. They are the app's, not the spreadsheet's:
+
+- A weight changed on one set carries to the sets after it in that workout.
+- **Novice Hypertrophy** goes on from what you lifted when at least two sets, and every set
+  done, were heavier (or lighter) than the plan. Mixed weights move nothing, and a set
+  lighter than the week's weight does not complete it (`noviceWeek` in `engine.js`).
+- A starting weight or max you set mid-cycle counts from that lift's next workout. It is
+  stored with its week (`resets` on the lift), so weeks already logged keep their numbers.
+
+An exercise swapped for one day leaves the planned one as if it wasn't trained that week.
+One swapped for good starts at its own weight, and the log keeps the old name on old sets.
 
 ---
 

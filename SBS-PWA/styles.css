@@ -504,6 +504,10 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .change-track i { display: block; height: 100%; width: var(--w); border-radius: 5px; background: var(--c); }
 .change-track i.neg { background: var(--warn); }
 .change-val { font-size: 0.88rem; font-weight: 700; text-align: right; }
+.change-row.steps { flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 0; }
+.change-row.steps :is(.change-name, .change-val) { width: auto; max-width: 100%; text-align: left; }
+.change-row.steps .change-val { color: var(--ink-dim); font-weight: 400; }
+.change-row.steps b { color: var(--ink); }
 
 .insight-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .insight { display: flex; flex-direction: column; padding: 14px 14px 12px; text-align: left; min-width: 0; }
@@ -814,6 +818,11 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 }
 .step-btn:active { background: #434348; transform: scale(0.96); }
 .big-value { flex: 1; text-align: center; font-size: 2.7rem; font-weight: 700; letter-spacing: -0.03em; white-space: nowrap; }
+.big-value.typed { background: none; color: inherit; min-height: 44px; border-radius: 12px; text-decoration: underline dotted var(--ink-faint) 2px; text-underline-offset: 8px; }
+.big-value .bw { font-size: 1.7rem; }
+.big-value input { width: 100%; background: var(--raised-2); border: 0; border-radius: 12px; color: inherit; font: inherit; text-align: center; }
+.note-field { display: block; margin-bottom: 14px; }
+.note-field .text-input { margin-top: 6px; }
 .big-value small { font-size: 1.05rem; color: var(--ink-dim); font-weight: 500; letter-spacing: 0; }
 .editor-box.compact { display: flex; align-items: center; gap: 10px; }
 .editor-box.compact .eyebrow { margin: 0; flex: 1; }
@@ -1086,6 +1095,8 @@ body.resting #app { padding-bottom: calc(var(--nav-h) + 108px); }
 .rep-shift { display: flex; justify-content: space-between; margin-top: 8px; }
 .rep-shift .chip-btn { min-height: 34px; font-size: 0.82rem; background: transparent; color: var(--ink-dim); }
 .review-next { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin: 10px 0 16px; }
+.review-next.wide { grid-template-columns: 1fr; }
+.review-tm span { min-width: 0; }
 .review-tm { display: flex; justify-content: space-between; gap: 8px; font-size: 0.9rem; color: var(--ink-dim); padding: 6px 0; border-bottom: 1px solid var(--line, rgba(255,255,255,0.06)); }
 .review-tm b { color: var(--ink); font-weight: 600; white-space: nowrap; }
 .review-teaser { margin-bottom: 12px; }

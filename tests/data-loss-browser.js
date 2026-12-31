@@ -37,7 +37,7 @@ async function open(dir, before) {
   const page = ctx.pages()[0] || await ctx.newPage();
   if (before) await before(page);
   await page.goto(url);
-  await page.waitForFunction(() => typeof state !== 'undefined' && typeof store !== 'undefined' && !!store.device);
+  await page.waitForFunction(() => typeof state !== 'undefined' && typeof store !== 'undefined' && !!store.device && !!document.querySelector('h1'));
   return { ctx, page };
 }
 
@@ -54,7 +54,13 @@ const sets = (page) => page.evaluate((key) => {
   return s ? Object.fromEntries(Object.entries(s.lifts).map(([k, e]) => [k, e.sets.filter((x) => x.done).length])) : {};
 }, KEY);
 
-const syncNow = (page) => page.evaluate(() => store.sync().then(() => { state = seedLifts(store.toState(defaultState())); }));
+// sync() returns at once while another sync runs, such as the one at start-up:
+// that one may have left before the latest set, so let it finish first.
+const syncNow = (page) => page.evaluate(async () => {
+  while (store.syncing) await new Promise((r) => setTimeout(r, 10));
+  await store.sync();
+  state = seedLifts(store.toState(defaultState()));
+});
 
 (async () => {
   for (let i = 0; i < 40; i++) {

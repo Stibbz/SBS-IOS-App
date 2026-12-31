@@ -258,6 +258,7 @@ html:root .chip-btn { flex: 0 0 auto; min-width: 44px; justify-content: center; 
 html:root :is(.nv-impl, .plan-lift-name) { min-height: 44px; justify-content: center; }
 html:root .nv-impl { justify-content: flex-start; align-items: center; display: flex; }
 html:root .change-row { min-height: 44px; }
+html:root .ex-card .chip-row:not(.wrap) .chip-btn { padding: 0 11px; }
 html:root .chip-row:not(.wrap) { margin-right: -16px; padding-right: 16px; }
 html:root .nav button { font-size: 0.78rem; color: var(--ink-dim); }
 html:root .nav button[aria-current="page"] { color: var(--ink); font-weight: 700; }
